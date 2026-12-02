@@ -1,5 +1,5 @@
 # IPCheck — IP 检测 / 质检站点统一走同一策略组
-# 覆盖: 124 个域名，按用途分组
+# 覆盖: 126 个域名，按用途分组
 
 # 脚本自身数据源（必需）
 DOMAIN-SUFFIX,ip.net.coffee
@@ -54,6 +54,7 @@ DOMAIN-SUFFIX,ip.wtf
 DOMAIN-SUFFIX,myip.la
 DOMAIN-SUFFIX,ip.cx
 DOMAIN-SUFFIX,008ip.com
+DOMAIN-SUFFIX,ip.huzhihui.com
 # 国际 echo / What is my IP
 DOMAIN-SUFFIX,ipify.org
 DOMAIN-SUFFIX,ifconfig.me
@@ -119,6 +120,7 @@ DOMAIN-SUFFIX,1ms.dog
 # 流媒体 / AI 解锁检测
 DOMAIN-SUFFIX,af3.com
 DOMAIN-SUFFIX,vps-craft.com
+DOMAIN-SUFFIX,seekping.com
 # 黑名单 / 滥用查询
 DOMAIN-SUFFIX,multirbl.valli.org
 DOMAIN-SUFFIX,xiaoyu.net
