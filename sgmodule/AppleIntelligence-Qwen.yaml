@@ -14,12 +14,19 @@ env_schema:
     default_value: ""
   PROVIDER_URL:
     name: 接口地址
-    description: "OpenAI 兼容接口，填到 /v1 即可。"
+    description: "OpenAI 兼容接口，填到 /v1 即可；路径按「接口协议」自动补。"
     default_value: "https://api.openai.com/v1"
   API_KEY:
     name: 密钥
     description: "Bearer 密钥；本地网关留空。"
     default_value: ""
+  PROTOCOL:
+    name: 接口协议
+    description: "chat：/v1/chat/completions；responses：/v1/responses。换协议会同时改请求路径和请求体。"
+    options:
+      - "chat"
+      - "responses"
+    default_value: "chat"
   EFFORT:
     name: 思考强度
     description: "reasoning_effort 档位；default 不发送。"
@@ -146,6 +153,7 @@ scriptings:
         PROVIDER_URL: ""
         API_KEY: ""
         MODEL: ""
+        PROTOCOL: "chat"
         EFFORT: "default"
         EXTRA_BODY: ""
         WEB_SEARCH: "provider"

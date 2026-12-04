@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, '../js/AppleIntelligence-Qwe
 const context = vm.createContext({ console, Date, URL, JSON, Math });
 vm.runInContext(
   source.replace('export default async function (ctx)', 'async function main(ctx)') +
-    `\nglobalThis.api = { main, readConfig, buildEndpoint, parseRequestPath, extractInput, extractUserText, buildUserContent, pickAnnotations, buildTextSSE, makeSummary, pickAnswer, unwrapAnswer, chunkString, looksLikeImageRequest, isComposeRequest, parseComposeInput, composeUserMessage, parseComposeResult, buildComposeValue, isBaiduImageRequest, extractImageBase64, base64ToBytes, detectImage, toBaidu, pickGuessword, multipartImage, readLensConfig, buildReasoningParams, parseExtraBody, readSearchMode, parseQwenStream, sourcesFromText, dedupeSources, buildSearchContext, dedupeAnnotations, stripTrigger, cleanAnswer, looksTimeSensitive };`,
+    `\nglobalThis.api = { main, readConfig, readProtocol, buildEndpoint, buildRequestBody, toResponsesInput, parseRequestPath, extractInput, extractUserText, buildUserContent, pickAnnotations, buildTextSSE, makeSummary, pickAnswer, unwrapAnswer, chunkString, looksLikeImageRequest, isComposeRequest, parseComposeInput, composeUserMessage, parseComposeResult, buildComposeValue, isBaiduImageRequest, extractImageBase64, base64ToBytes, detectImage, toBaidu, pickGuessword, multipartImage, readLensConfig, buildReasoningParams, parseExtraBody, readSearchMode, parseQwenStream, sourcesFromText, dedupeSources, buildSearchContext, dedupeAnnotations, stripTrigger, cleanAnswer, looksTimeSensitive };`,
   context,
 );
 const api = context.api;
@@ -1148,6 +1148,84 @@ test('配置默认值：不再包含出图字段', () => {
   assert.equal('temperature' in cfg, false);
   assert.equal('imageEnable' in cfg, false);
   assert.equal('imageUploadUrl' in cfg, false);
+});
+
+test('协议：默认 chat，可选 responses，非法值报错', () => {
+  assert.equal(api.readConfig(ENV).protocol, 'chat');
+  assert.equal(api.readProtocol(''), 'chat');
+  assert.equal(api.readProtocol('chat'), 'chat');
+  assert.equal(api.readProtocol('chat/completions'), 'chat');
+  assert.equal(api.readProtocol('responses'), 'responses');
+  assert.equal(api.readProtocol('Responses'), 'responses');
+  assert.throws(() => api.readProtocol('grpc'), /PROTOCOL/);
+});
+
+test('协议切换会同时改接口地址', () => {
+  const env = { ...ENV, PROTOCOL: 'responses' };
+  assert.equal(api.readConfig(env).providerUrl, PROVIDER_BASE + '/responses');
+  // 用户手写了另一种协议的完整路径时按 PROTOCOL 换掉
+  const chatPath = { ...ENV, PROVIDER_URL: PROVIDER_BASE + '/chat/completions', PROTOCOL: 'responses' };
+  assert.equal(api.readConfig(chatPath).providerUrl, PROVIDER_BASE + '/responses');
+  const respPath = { PROVIDER_URL: PROVIDER_BASE + '/responses', API_KEY: 'k', MODEL: 'm', PROTOCOL: 'chat' };
+  assert.equal(api.readConfig(respPath).providerUrl, PROVIDER_BASE + '/chat/completions');
+});
+
+test('responses 请求体：system 提成 instructions，messages 转 input', () => {
+  const cfg = { ...api.readConfig({ ...ENV, PROTOCOL: 'responses' }), extraBody: {} };
+  const body = api.buildRequestBody(cfg, 'gpt-5', [
+    { role: 'system', content: '你是助手' },
+    { role: 'user', content: '你好' },
+    { role: 'assistant', content: '在的' },
+    { role: 'user', content: [{ type: 'text', text: '看图' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,AA' } }] },
+  ], { reasoning_effort: 'high', max_tokens: 64 });
+  assert.equal(body.model, 'gpt-5');
+  assert.equal(body.instructions, '你是助手');
+  assert.equal(body.stream, false);
+  assert.equal('messages' in body, false);
+  assert.equal('reasoning_effort' in body, false);
+  assert.equal('max_tokens' in body, false);
+  assert.equal(body.max_output_tokens, 64);
+  assert.deepEqual(plain(body.reasoning), { effort: 'high' });
+  assert.deepEqual(plain(body.input[0]), { role: 'user', content: '你好' });
+  assert.deepEqual(plain(body.input[2]), {
+    role: 'user',
+    content: [
+      { type: 'input_text', text: '看图' },
+      { type: 'input_image', image_url: 'data:image/png;base64,AA' },
+    ],
+  });
+});
+
+test('responses 主流程：请求发到 /responses 并从 output_text 取答案', async () => {
+  const env = { ...ENV, PROTOCOL: 'responses' };
+  const ctx = makeCtx({
+    url: NEW_URL,
+    body: BODY,
+    env,
+    route: () => ok({ output_text: '来自 responses 的回答' }),
+  });
+  const out = await api.main(ctx);
+  assert.equal(ctx.calls[0].target, PROVIDER_BASE + '/responses');
+  const sent = ctx.calls[0].options.body;
+  assert.equal('messages' in sent, false);
+  assert.ok(Array.isArray(sent.input));
+  assert.match(sent.instructions, /neutral/);
+  const events = parseSSE(out.__responded.body);
+  const done = events.find((e) => e.name.endsWith('text.value.done')).payload;
+  assert.equal(JSON.parse(done.value).content, '来自 responses 的回答');
+});
+
+test('responses 输出数组里的引用也转成来源卡片', () => {
+  const data = {
+    output: [
+      { type: 'message', content: [{ type: 'output_text', text: 'x', annotations: [
+        { type: 'url_citation', url_citation: { title: '来源', url: 'https://a.example/x' } },
+      ] }] },
+    ],
+  };
+  assert.deepEqual(plain(api.pickAnnotations(data)), [
+    { type: 'url_citation', url_citation: { index: 0, title: '来源', url: 'https://a.example/x' } },
+  ]);
 });
 
 // 抓包 entry 14（视觉智能识别抽纸）的事件序列，含引用卡片那一段

@@ -211,7 +211,7 @@ SerpAPI 把这一层包掉了：给它图，它返回结构化 JSON。
 ## 安装
 
 1. Egern → 配置 → 模块 → 添加模块，填上面的地址。
-2. 填 **接口地址**、**密钥**、**模型**（Siri / 写作工具用）。接口地址写到 `/v1` 就行。
+2. 填 **接口地址**、**密钥**、**模型**（Siri / 写作工具用）。接口地址写到 `/v1` 就行，再按上游选 **接口协议**（`chat` / `responses`）。
 3. 到 [serpapi.com](https://serpapi.com) 注册，把 key 填进 **SerpAPI 密钥**（识图用，免费 250 次/月）。
 4. 确认模块已启用，MITM 里包含 `prod-yabuli.qianwen.com` 和 `qianfan.baidubce.com`（模块会自动合并）。
 5. 手机上装好 Egern 的 CA 证书，并在「设置 → 通用 → 关于本机 → 证书信任设置」打开完全信任。
@@ -223,15 +223,66 @@ SerpAPI 把这一层包掉了：给它图，它返回结构化 JSON。
 
 ## 接口地址怎么填
 
-不用写全路径，脚本会自己补：
+`PROTOCOL` 决定脚本请求哪条路径，`PROVIDER_URL` 只用填到 `/v1`，剩下的路径由脚本补：
 
-| 你填的 | 实际请求 |
+| `PROTOCOL` | 你填的 `PROVIDER_URL` | 实际请求 |
+| --- | --- | --- |
+| `chat`（默认） | `https://api.example.com` | `https://api.example.com/v1/chat/completions` |
+| `chat` | `https://api.example.com/v1` | `https://api.example.com/v1/chat/completions` |
+| `chat` | `https://gw.example.com/openai/v1` | `https://gw.example.com/openai/v1/chat/completions` |
+| `responses` | `https://api.example.com` | `https://api.example.com/v1/responses` |
+| `responses` | `https://api.example.com/v1` | `https://api.example.com/v1/responses` |
+
+填了协议完整路径也可以，脚本按 `PROTOCOL` 校正：`PROTOCOL=responses` 时填 `…/v1/chat/completions` 会被换回 `…/v1/responses`，反之同理。带 query 的地址（`…/responses?api-version=1`）视为完整地址，原样使用。
+
+---
+
+## 两种协议
+
+`PROTOCOL` 只影响请求怎么发，回包解析两条路都通（`choices[0].message.content` / `output_text` / `output[].content[].text` 都认）。
+
+### chat（默认）
+
+OpenAI **Chat Completions**，`POST /v1/chat/completions`：
+
+```json
+{
+  "model": "gpt-5",
+  "messages": [
+    { "role": "system", "content": "…" },
+    { "role": "user", "content": "…" }
+  ],
+  "stream": false,
+  "reasoning_effort": "high"
+}
+```
+
+### responses
+
+OpenAI **Responses API**，`POST /v1/responses`。同一套内部消息会做这些转换：
+
+| Chat 字段 | Responses 字段 |
 | --- | --- |
-| `https://api.example.com` | `https://api.example.com/v1/chat/completions` |
-| `https://api.example.com/v1` | `https://api.example.com/v1/chat/completions` |
-| `https://gw.example.com/openai/v1` | `https://gw.example.com/openai/v1/chat/completions` |
-| `https://api.example.com/v1/chat/completions` | 原样使用 |
-| `https://x.example.com/v1/chat/completions?api-version=1` | 原样使用（带 query 视为完整地址） |
+| `messages[role=system\|developer]` | `instructions`（多条用空行拼接） |
+| `messages[role=user\|assistant]` | `input[]`，`content` 字符串保持字符串 |
+| content 片段 `text` | `input_text` |
+| content 片段 `image_url` | `input_image`（`image_url` 拍平成字符串） |
+| `reasoning_effort` | `reasoning.effort` |
+| `max_tokens` | `max_output_tokens` |
+
+请求示例：
+
+```json
+{
+  "model": "gpt-5",
+  "instructions": "…",
+  "input": [{ "role": "user", "content": "…" }],
+  "stream": false,
+  "reasoning": { "effort": "high" }
+}
+```
+
+Responses 的引用卡片从 `output[].content[].annotations[].url_citation` 里取，和 Chat 的 `choices[0].message.annotations` 一起合并去重。
 
 ---
 
@@ -239,8 +290,9 @@ SerpAPI 把这一层包掉了：给它图，它返回结构化 JSON。
 
 | 参数 | 必填 | 说明 |
 | --- | --- | --- |
-| `PROVIDER_URL` | 是 | Siri / 写作工具的接口，填到 `/v1` 即可 |
+| `PROVIDER_URL` | 是 | Siri / 写作工具的接口，填到 `/v1` 即可，路径按 `PROTOCOL` 补 |
 | `API_KEY` | 否 | Bearer 密钥；本地网关无鉴权可留空 |
+| `PROTOCOL` | 否 | 接口协议：`chat`（默认，`/v1/chat/completions`）/ `responses`（`/v1/responses`） |
 | `MODEL` | 否 | 传给 provider 的 `model` 字段；**留空则不接管，整条请求继续走千问** |
 | `EFFORT` | 否 | 思考强度，按 OpenAI 兼容的 `reasoning_effort` 发送：`default` 不发送 / `off` 发 `none` / `low` `medium` `high` `xhigh` `max`。上游不认这个档位时自动映射，并记住一小时。deepseek 按官方映射表：`xhigh`→`high`、`medium`→`high`、`minimal`→`low`、`off`→`none`（官方只有 low/high/max） |
 | `EXTRA_BODY` | 否 | JSON 对象，原样并入请求体，用于 provider 私有参数 |
@@ -264,7 +316,7 @@ SerpAPI 把这一层包掉了：给它图，它返回结构化 JSON。
 | `CONTINUE_URL` | 否 | 回答下方的跳转链接，留空不显示 |
 | `NOTIFY_ON_ERROR` | 否 | 上游 / 识图失败时发系统通知 |
 
-上游对话接口同时兼容 `choices[0].message.content` 和 Responses 的 `output_text` / `output[].content[].text`。
+上游对话接口同时兼容 `choices[0].message.content` 和 Responses 的 `output_text` / `output[].content[].text`，与 `PROTOCOL` 无关。
 
 ### 思考强度
 
@@ -409,6 +461,6 @@ Egern 的 `env_schema.options` 只接受静态数组（官方文档：`options` 
 node --test tests/apple-intelligence-qwen.test.cjs
 ```
 
-40 条，覆盖：Siri 三条链路的事件序列与抓包逐项一致、deltas 还原、多轮历史、图片输入解析、引用卡片、写作工具入参/出参解析与降级、画图意图放行（含带回原 body）、识图的 form/base64 解析、multipart、上传+搜索+映射、失败回退、500KB 上限、空结果 schema、非目标 URL 透传。
+96 条，覆盖：Siri 三条链路的事件序列与抓包逐项一致、deltas 还原、多轮历史、图片输入解析、引用卡片、写作工具入参/出参解析与降级、画图意图放行（含带回原 body）、识图的 form/base64 解析、multipart、上传+搜索+映射、失败回退、500KB 上限、空结果 schema、非目标 URL 透传、chat/responses 双协议（地址补全、请求体转换、output_text 与 output 引用解析）。
 
 协议依据来自 2026-11-05 的真机抓包（iOS 27.3 开发者测试版，中国大陆）：Siri 文本、视觉智能、写作工具、百度识图。

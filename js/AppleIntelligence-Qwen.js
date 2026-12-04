@@ -72,13 +72,23 @@ function bool(value, fallback) {
  *   https://gw.example.com/openai                  → https://gw.example.com/openai/v1/chat/completions
  *   https://api.example.com/v1/chat/completions    → 原样
  * 已带 query/fragment 的地址视为完整地址，不做改动。
+ * 地址里已经写死另一种协议的路径时（chat/completions ↔ responses）按 leaf 换掉。
  */
+const PROTOCOL_LEAVES = ["/chat/completions", "/responses"];
+
 function buildEndpoint(raw, leaf) {
   let s = str(raw);
   if (!s) return "";
   if (/[?#]/.test(s)) return s;
   s = s.replace(/\/+$/, "");
   const leafPath = "/" + leaf;
+  const lower = s.toLowerCase();
+  for (const known of PROTOCOL_LEAVES) {
+    if (!lower.endsWith(known)) continue;
+    if (known === leafPath) return s;
+    s = s.slice(0, -known.length);
+    break;
+  }
   if (s.toLowerCase().endsWith(leafPath)) return s;
   if (/\/v\d+[a-z0-9]*$/i.test(s)) return s + leafPath;
   return s + "/v1" + leafPath;
@@ -87,10 +97,24 @@ function buildEndpoint(raw, leaf) {
 /* ---------------------------------------------------------------- 配置 */
 
 /**
- * 思考强度：只发 OpenAI 兼容的标准字段 reasoning_effort。
- * 不猜 provider、不切写法；默认不发送，避免严格 schema 的上游直接 400。
- * 需要非标准字段（enable_thinking / reasoning.effort / thinking_config 等）时，
- * 用 EXTRA_BODY 自己传。
+ * 协议：chat = /v1/chat/completions（messages），
+ *       responses = /v1/responses（input + instructions）。
+ * 默认 chat，与历史行为一致。
+ */
+const PROTOCOLS = ["chat", "responses"];
+const PROTOCOL_LEAF = { chat: "chat/completions", responses: "responses" };
+
+function readProtocol(raw) {
+  const v = str(raw).toLowerCase();
+  if (!v || v === "chat" || v === "completions" || v === "chat/completions") return "chat";
+  if (v === "responses" || v === "response") return "responses";
+  throw new Error("PROTOCOL 只能是 " + PROTOCOLS.join(" / "));
+}
+
+/**
+ * 思考强度：只发 OpenAI 兼容的标准字段 reasoning_effort（responses 协议下自动转成
+ * reasoning.effort）。不猜 provider、不切写法；默认不发送，避免严格 schema 的上游直接 400。
+ * 需要非标准字段（enable_thinking / thinking_config 等）时，用 EXTRA_BODY 自己传。
  */
 const EFFORT_LEVELS = ["default", "off", "low", "medium", "high", "xhigh", "max"];
 
@@ -121,12 +145,13 @@ function readConfig(env) {
   const e = env || {};
   const model = str(e.MODEL);
   const rawProvider = str(e.PROVIDER_URL);
+  const protocol = readProtocol(e.PROTOCOL);
   // MODEL 留空 = 不接管，整条请求原样回到千问
   if (model) {
-    if (!rawProvider) throw new Error("未填写 PROVIDER_URL（填到 /v1 即可，会自动补 /chat/completions）");
+    if (!rawProvider) throw new Error("未填写 PROVIDER_URL（填到 /v1 即可，会自动补 " + PROTOCOL_LEAF[protocol] + "）");
     if (!/^https?:\/\/[^\s]+$/i.test(rawProvider)) throw new Error("PROVIDER_URL 必须是 http(s) 地址");
   }
-  const providerUrl = model ? buildEndpoint(rawProvider, "chat/completions") : "";
+  const providerUrl = model ? buildEndpoint(rawProvider, PROTOCOL_LEAF[protocol]) : "";
 
   const timeout = Number(str(e.TIMEOUT) || "120");
   const chatSeconds = Number(str(e.CHAT_TIMEOUT) || "45");
@@ -136,6 +161,7 @@ function readConfig(env) {
 
   return {
     providerUrl,
+    protocol,
     apiKey: str(e.API_KEY),
     model,
     timeoutMs: Number.isFinite(timeout) && timeout > 0 ? Math.min(timeout, 300) * 1000 : 120000,
@@ -295,6 +321,82 @@ function buildComposeValue(body, refinements) {
 
 /* ------------------------------------------------------------ 上游调用 */
 
+/** 把 messages 里的文本拼起来（system 在 Responses 里要提成 instructions） */
+function collectText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((c) => c && typeof c.text === "string")
+    .map((c) => c.text)
+    .join("\n");
+}
+
+/** Chat 的 content 片段 → Responses 的 input_* 片段 */
+function toResponsesContent(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  const out = [];
+  for (const c of content) {
+    if (!c) continue;
+    if (c.type === "text" && typeof c.text === "string") out.push({ type: "input_text", text: c.text });
+    else if (c.type === "image_url") {
+      const url = typeof c.image_url === "string" ? c.image_url : c.image_url && c.image_url.url;
+      if (url) out.push({ type: "input_image", image_url: url });
+    } else out.push(c);
+  }
+  return out;
+}
+
+/** messages → { instructions, input }：system/developer 提成 instructions，其余进 input */
+function toResponsesInput(messages) {
+  const instructions = [];
+  const input = [];
+  for (const m of messages || []) {
+    if (!m || !m.role) continue;
+    if (m.role === "system" || m.role === "developer") {
+      const text = collectText(m.content);
+      if (text) instructions.push(text);
+      continue;
+    }
+    input.push({ role: m.role, content: toResponsesContent(m.content) });
+  }
+  return { instructions: instructions.join("\n\n"), input };
+}
+
+/**
+ * 按 PROTOCOL 拼请求体。两种协议同一套内部消息格式：
+ *   chat      → { model, messages, stream: false }
+ *   responses → { model, instructions, input, stream: false }
+ * 思考强度内部统一用 reasoning_effort 表示，responses 时转成 reasoning.effort；
+ * max_tokens 在 responses 里改叫 max_output_tokens。
+ * EXTRA_BODY 先铺底，协议核心字段后压，避免被用户手写的 JSON 拆坏。
+ */
+function buildRequestBody(cfg, model, messages, extra) {
+  const extras = { ...(cfg.extraBody || {}), ...(extra || {}) };
+  const effort = str(extras.reasoning_effort);
+  const modelName = model || cfg.model;
+
+  if (cfg.protocol !== "responses") {
+    return {
+      ...extras,
+      model: modelName,
+      messages,
+      stream: false,
+    };
+  }
+
+  const { instructions, input } = toResponsesInput(messages);
+  delete extras.reasoning_effort;
+  if (extras.max_tokens !== undefined && extras.max_output_tokens === undefined) {
+    extras.max_output_tokens = extras.max_tokens;
+    delete extras.max_tokens;
+  }
+  const body = { ...extras, model: modelName, input, stream: false };
+  if (instructions) body.instructions = instructions;
+  if (effort) body.reasoning = { ...(extras.reasoning || {}), effort };
+  return body;
+}
+
 function pickAnswer(data) {
   if (!data) return "";
   // OpenAI Chat Completions
@@ -328,6 +430,14 @@ function pickAnnotations(data) {
   const choice = data && Array.isArray(data.choices) ? data.choices[0] : null;
   const message = choice && choice.message;
   if (message && Array.isArray(message.annotations)) message.annotations.forEach(push);
+  // Responses：引用挂在 output[].content[].annotations 上
+  if (data && Array.isArray(data.output)) {
+    for (const item of data.output) {
+      const content = item && item.content;
+      if (!Array.isArray(content)) continue;
+      for (const c of content) if (c && Array.isArray(c.annotations)) c.annotations.forEach(push);
+    }
+  }
   if (data && Array.isArray(data.citations)) {
     for (const c of data.citations) {
       if (typeof c === "string") push({ type: "url_citation", url_citation: { title: c, url: c } });
@@ -518,18 +628,10 @@ function saveLevels(ctx, cfg, model, levels) {
 async function postChat(ctx, cfg, messages, model, options = {}) {
   const headers = { "Content-Type": "application/json" };
   if (cfg.apiKey) headers.Authorization = "Bearer " + cfg.apiKey;
-  // 顺序：先铺 EXTRA_BODY 的私有参数，再压上协议核心字段，最后叠加可选能力，
-  // 避免用户手写的 JSON 覆盖 model / messages / stream 把请求拆坏。
-  const core = {
-    ...(cfg.extraBody || {}),
-    model: model || cfg.model,
-    messages,
-    stream: false,
-  };
-  const modelName = core.model;
+  const modelName = model || cfg.model;
 
   const send = async (extra) => {
-    const body = { ...core, ...extra };
+    const body = buildRequestBody(cfg, modelName, messages, extra);
     const resp = await ctx.http.post(cfg.providerUrl, { headers, body, timeout: cfg.chatTimeoutMs });
     const raw = await resp.text();
     let data = null;
@@ -1169,19 +1271,21 @@ async function judgeNeedsSearch(ctx, cfg, question) {
 
   const headers = { "Content-Type": "application/json" };
   if (cfg.apiKey) headers.Authorization = "Bearer " + cfg.apiKey;
-  const body = {
-    model: cfg.judgeModel || cfg.model,
-    messages: [
+  const body = buildRequestBody(
+    cfg,
+    cfg.judgeModel || cfg.model,
+    [
       { role: "system", content: SEARCH_JUDGE_PROMPT },
       { role: "user", content: question },
     ],
-    stream: false,
-    // 推理型模型（deepseek-flash）会把前几十个 token 花在 reasoning 上，
-    // 8 个 token 时 content 永远是空的，判断就白跑了
-    max_tokens: 64,
-    temperature: 0,
-    reasoning_effort: "none",
-  };
+    {
+      // 推理型模型（deepseek-flash）会把前几十个 token 花在 reasoning 上，
+      // 8 个 token 时 content 永远是空的，判断就白跑了
+      max_tokens: 64,
+      temperature: 0,
+      reasoning_effort: "none",
+    },
+  );
   try {
     const resp = await ctx.http.post(cfg.providerUrl, {
       headers,
