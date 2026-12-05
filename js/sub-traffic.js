@@ -1,30 +1,65 @@
 /**
- * Egern 小组件：订阅流量监控 v1（iOS 液态玻璃风格 · 多订阅）
+ * Egern 小组件：订阅流量 + 延迟 v2（单订阅）
  *
- * 功能：
- *   - 同时读取最多 4 个机场 / 代理订阅（并行请求，各自独立缓存）
- *   - 本地生成 SVG 圆环 / 半圆仪表 / 柱状图，不依赖外部图片服务，离线可用
- *   - 剩余流量、已用 / 总量、今日已用、近 7 天用量、日均可用、用完预测、到期与重置倒计时
- *   - 总量优先级：SUBn_TOTAL_GB → 订阅返回的 total → 都没有显示 ∞
- *   - 重置日留空即永久；填 N = UTC+8 每月 N 号 0 点重置
- *   - 1 个订阅：小 / 中 / 大三套布局；2~4 个：卡片网格
- *   - 支持锁屏圆形 / 矩形 / 内联
+ * 只读取一个订阅，同时展示两类真实数据：
+ *   1. 流量：剩余 / 已用 / 总量、今日已用、近 7 天用量、日均可用、用完预测、到期与重置倒计时
+ *   2. 延迟：向 LATENCY_TEST_URL 发起 HTTP 请求并计时，测速目标按以下优先级选择
+ *        - POLICY_NAME 指定的 Egern 策略组 / 节点名（最可靠）
+ *        - 订阅正文里的 Surge 格式节点行（本身就是合法策略描述符）
+ *        - 订阅正文为 URI 列表时，转换 ss / trojan / hysteria2 / socks5 / http(s) 节点
+ *        - 都取不到时，用默认路由测一次并在组件中标明
+ *
+ * 关于测速方式：Egern 脚本 API 只提供 ctx.http，没有 TCP socket 或 ICMP 能力，
+ * 所以脚本层能测的只有 HTTP 连通性延迟（建连 + TLS + 请求往返）。tcp / icmp 需要内核级能力，
+ * 本组件不做假实现。Env 里 LATENCY_METHOD 保留给后续版本，当前只有 connect。
  *
  * Env：
- *   SUB1_URL / SUB1_NAME / SUB1_TOTAL_GB / SUB1_RESET_DAY … SUB4_*
- *   SUBn_TOTAL_GB：套餐总量（GB），填了就优先用它，留空用订阅返回的 total
- *   SUBn_RESET_DAY：每月几号 0 点（UTC+8）重置，留空 = 永久不重置
- *   WIDGET_TITLE（多订阅标题）、REFRESH_HOURS、SUBSCRIPTION_USER_AGENT
- *   兼容按 | 或换行分隔的 SUBSCRIPTION_URL / SUBSCRIPTION_NAME / RESET_DAY / PLAN_TOTAL_GB
+ *   SUB_URL                  订阅链接（必填，仅一个）
+ *   SUB_NAME                 显示名称
+ *   TOTAL_GB                 套餐总量（GB），填了优先用，留空用订阅返回的 total
+ *   RESET_DAY                每月几号 0 点（UTC+8）重置，留空 = 永久
+ *   LATENCY_METHOD           connect（HTTP 连通性延迟）
+ *   LATENCY_TEST_URL         延迟测试地址，默认 https://www.google.com/generate_204
+ *   POLICY_NAME              指定测速策略名（留空则从订阅节点自动取）
+ *   LATENCY_SAMPLE_COUNT     最多测几个节点，默认 6
+ *   REFRESH_HOURS            刷新间隔（小时），默认 2
+ *   SUBSCRIPTION_USER_AGENT  自定义 UA
  */
+
+const STORE_NS = 'egern.sub-traffic.v2';
+const DEFAULT_TEST_URL = 'https://www.google.com/generate_204';
+const TEST_ATTEMPTS = 2;
+const REQUEST_TIMEOUT = 7000;
+const MEASURE_BUDGET = 13000;
+const FETCH_BUDGET = 12000;
+const LATENCY_SCALE_MS = 800;
+
+const PROBE_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+  Accept: '*/*',
+  'Cache-Control': 'no-cache, no-store, must-revalidate',
+  Pragma: 'no-cache',
+};
+
+const CLIENT_AGENTS = [
+  'Surge/5.9.0',
+  'clash.meta',
+  'clash-verge/v2.2.3',
+  'v2rayN/6.45',
+  'mihomo/1.19.0',
+  'Shadowrocket/2070',
+  'Quantumult%20X/1.5.0',
+];
+
+/* ---------------------------------------------------------------------------
+ * 基础工具
+ * ------------------------------------------------------------------------- */
 
 function hashString(value) {
   let hash = 5381;
   for (let i = 0; i < value.length; i += 1) hash = ((hash << 5) + hash) ^ value.charCodeAt(i);
   return (hash >>> 0).toString(36);
 }
-
-const STORE_NS = 'egern.sub-traffic.v1';
 
 function storageKey(url) {
   return `${STORE_NS}.${hashString(url)}`;
@@ -34,9 +69,105 @@ function readHeader(headers, name) {
   if (!headers) return '';
   if (typeof headers.get === 'function') return headers.get(name) || '';
   const target = String(name).toLowerCase();
-  const matchedKey = Object.keys(headers).find(key => key.toLowerCase() === target);
-  return matchedKey ? headers[matchedKey] : '';
+  const key = Object.keys(headers).find(k => k.toLowerCase() === target);
+  return key ? headers[key] : '';
 }
+
+function base64ToString(base64) {
+  const cleaned = String(base64 || '').replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z0-9+/=]/g, '');
+  if (!cleaned) return '';
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let output = '';
+  let buffer = 0;
+  let bits = 0;
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const char = cleaned[i];
+    if (char === '=') break;
+    const index = alphabet.indexOf(char);
+    if (index < 0) continue;
+    buffer = (buffer << 6) | index;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      output += String.fromCharCode((buffer >> bits) & 0xFF);
+    }
+  }
+  return output;
+}
+
+function splitHostPort(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return [null, null];
+  if (raw.startsWith('[')) {
+    const end = raw.indexOf(']');
+    if (end < 0) return [null, null];
+    const host = raw.slice(1, end);
+    const rest = raw.slice(end + 1).replace(/^:/, '');
+    return [host, rest ? Number(rest) : null];
+  }
+  const index = raw.lastIndexOf(':');
+  if (index < 0) return [raw, null];
+  return [raw.slice(0, index), Number(raw.slice(index + 1))];
+}
+
+// 描述符里含逗号或引号的值需要双引号包裹，否则会被当成新参数
+function surgeValue(value) {
+  const text = String(value == null ? '' : value);
+  return /[,"]/.test(text) ? `"${text.replace(/"/g, '')}"` : text;
+}
+
+function normalizeTestUrl(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return DEFAULT_TEST_URL;
+  if (/^https?:\/\//i.test(value)) return value;
+  return `https://${value.replace(/^\/+/, '')}`;
+}
+
+function bust(url, stamp) {
+  const separator = url.indexOf('?') < 0 ? '?' : '&';
+  return `${url}${separator}_=${stamp}`;
+}
+
+function parseQuery(query) {
+  const out = {};
+  String(query || '').split('&').forEach(pair => {
+    if (!pair) return;
+    const index = pair.indexOf('=');
+    const key = index < 0 ? pair : pair.slice(0, index);
+    const value = index < 0 ? '' : pair.slice(index + 1);
+    if (key) out[decodeURIComponent(key)] = decodeURIComponent(value);
+  });
+  return out;
+}
+
+/* ---------------------------------------------------------------------------
+ * 配置
+ * ------------------------------------------------------------------------- */
+
+function readConfig(ctx) {
+  const env = (ctx && ctx.env) || {};
+  const s = key => String(env[key] == null ? '' : env[key]).trim();
+  const planGB = Number(s('TOTAL_GB'));
+  const sample = Math.round(Number(s('LATENCY_SAMPLE_COUNT')));
+  const refresh = Number(s('REFRESH_HOURS'));
+  const method = s('LATENCY_METHOD').toLowerCase();
+  return {
+    url: s('SUB_URL'),
+    name: s('SUB_NAME') || '订阅流量',
+    planGB: Number.isFinite(planGB) && planGB > 0 ? planGB : null,
+    resetDay: s('RESET_DAY'),
+    testUrl: normalizeTestUrl(s('LATENCY_TEST_URL')),
+    policyName: s('POLICY_NAME'),
+    method: method === 'connect' || method === '' ? 'connect' : method,
+    sample: Number.isFinite(sample) ? Math.min(12, Math.max(1, sample)) : 6,
+    refreshHours: Number.isFinite(refresh) ? Math.min(24, Math.max(0.5, refresh)) : 2,
+    ua: s('SUBSCRIPTION_USER_AGENT'),
+  };
+}
+
+/* ---------------------------------------------------------------------------
+ * 流量解析
+ * ------------------------------------------------------------------------- */
 
 function parseUserInfo(raw) {
   const values = {};
@@ -48,13 +179,11 @@ function parseUserInfo(raw) {
     if (Number.isFinite(value)) values[key] = value;
   });
 
-  if (!Number.isFinite(values.upload) || !Number.isFinite(values.download)) {
-    return null;
-  }
+  if (!Number.isFinite(values.upload) || !Number.isFinite(values.download)) return null;
 
   const upload = Math.max(0, values.upload);
   const download = Math.max(0, values.download);
-  // total 缺失 == 上游没说总量 == 无穷；total=0 是机场明确标的不限量，两者都按 ∞ 展示
+  // total 缺失 = 上游没说总量；total = 0 = 机场明确标不限量，两者都按 ∞ 展示
   const hasTotal = Number.isFinite(values.total);
   const total = hasTotal ? Math.max(0, values.total) : Infinity;
   const used = upload + download;
@@ -73,6 +202,7 @@ function unitBytes(value, unit) {
   return Number(value) * (1024 ** power);
 }
 
+// 纯节点列表订阅没有 Subscription-Userinfo 头，退回到解析机场的 HTML / 文本说明
 function parseBodyInfo(body) {
   const source = String(body || '').replace(/\\u([0-9a-fA-F]{4})/g, (_, code) => String.fromCharCode(parseInt(code, 16)));
   const expireMatch = source.match(/(?:有效期|到期(?:时间)?|过期(?:时间)?)[：:\s]*([12]\d{3}[-/.]\d{1,2}[-/.]\d{1,2})/i);
@@ -108,347 +238,550 @@ function parseBodyInfo(body) {
     unlimited: false,
     totalUnknown: !Number.isFinite(total),
     expireAt,
-    partial: !Number.isFinite(total),
-    source: 'body'
+    source: 'body',
   };
 }
 
-// ---------------------------------------------------------------------------
-// 节点数量识别（订阅正文为节点列表时用于展示「N 节点」）
-// ---------------------------------------------------------------------------
-
-function base64ToString(base64) {
-  const cleaned = String(base64).replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z0-9+/=]/g, '');
-  if (!cleaned) return '';
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  let output = '';
-  let buffer = 0;
-  let bits = 0;
-  for (let i = 0; i < cleaned.length; i += 1) {
-    const char = cleaned[i];
-    if (char === '=') break;
-    const index = alphabet.indexOf(char);
-    if (index < 0) continue;
-    buffer = (buffer << 6) | index;
-    bits += 6;
-    if (bits >= 8) {
-      bits -= 8;
-      output += String.fromCharCode((buffer >> bits) & 0xFF);
-    }
-  }
-  return output;
-}
-
-const NODE_PROTOCOLS = [
-  'vmess://', 'vless://', 'trojan://', 'hysteria2://', 'hysteria://',
-  'hy2://', 'tuic://', 'ssr://', 'ss://', 'snell://', 'anytls://', 'wireguard://', 'wg://', 'socks5://', 'socks://', 'http://', 'https://'
-];
-
-function countProtocolLinks(text) {
-  if (!text) return 0;
-  let total = 0;
-  for (const protocol of NODE_PROTOCOLS) {
-    const re = protocol.startsWith('http') || protocol.startsWith('socks') ? new RegExp(`^\\s*${protocol}`, 'gm') : new RegExp(`(^|[^A-Za-z])${protocol}`, 'g');
-    const matches = text.match(re);
-    if (matches) total += matches.length;
-  }
-  return total;
-}
-
-function countClashProxies(text) {
-  const flow = text.match(/^proxies:\s*\[([\s\S]*?)\]\s*$/m);
-  if (flow) { const m = flow[1].match(/name:/g); return m ? m.length : 0; }
-  const startMatch = text.match(/^proxies:[ \t]*(#.*)?$/m);
-  if (!startMatch) return 0;
-  const rest = text.slice(startMatch.index + startMatch[0].length);
-  // 顶格 "- name:" 也属于 proxies 列表，只在遇到下一个顶级键时结束
-  const endMatch = rest.match(/\n[^\s#\-][^\n]*:/);
-  const section = endMatch ? rest.slice(0, endMatch.index) : rest;
-  const nameMatches = section.match(/(^|\n)\s*-\s*(\{\s*)?['"]?name['"]?\s*:/g);
-  return nameMatches ? nameMatches.length : 0;
-}
-
-// Surge / Loon / Quantumult X 等文本格式
-function countSurgeLike(text) {
-  let n = 0;
-  const surge = text.match(/^\s*[^#;\n=]+=\s*(ss|ssr|vmess|vless|trojan|snell|tuic|hysteria2?|wireguard|anytls|socks5(-tls)?|https?)\s*,/gim);
-  if (surge) n += surge.length;
-  const qx = text.match(/^\s*(shadowsocks|vmess|vless|trojan|http|socks5)\s*=\s*[^,\n]+,/gim);
-  if (qx) n += qx.length;
-  return n;
-}
-
-function countNodes(bodyText) {
-  if (!bodyText) return 0;
-  const raw = String(bodyText);
-
-  const direct = countProtocolLinks(raw);
-  if (direct > 0) return direct;
-
-  const clash = countClashProxies(raw);
-  if (clash > 0) return clash;
-
-  const surge = countSurgeLike(raw);
-  if (surge > 0) return surge;
-
-  const trimmed = raw.trim();
-  if (trimmed.length > 20 && /^[A-Za-z0-9+/=_\-\s]+$/.test(trimmed)) {
-    const decoded = base64ToString(trimmed);
-    const decodedCount = countProtocolLinks(decoded) || countSurgeLike(decoded);
-    if (decodedCount > 0) return decodedCount;
-  }
-
-  return 0;
-}
-
-async function fetchSubscription(ctx, url, customUA) {
-  const userAgents = [...new Set([
-    customUA,
-    'clash.meta',
-    'clash-verge/v2.2.3',
-    'v2rayN/6.42',
-    'Surge/5.0',
-    'Quantumult%20X/1.5.0',
-    'mihomo/1.18.10',
-    'Shadowrocket/2070'
-  ].filter(Boolean))];
-
-  let denied = '';
-
-  const extract = async response => {
-    const headerData = parseUserInfo(readHeader(response?.headers, 'subscription-userinfo'));
-    let bodyText = '';
-    try {
-      bodyText = await response.text();
-    } catch {
-      bodyText = '';
-    }
-    const status = Number(response?.status || 0);
-    if (!headerData && (status >= 400 || /访问被拒绝|IP\s*未授权|信任\s*IP/.test(bodyText))) {
-      const m = bodyText.match(/当前\s*IP[：:]\s*(?:<[^>]+>\s*)*([0-9a-fA-F.:]+)/);
-      denied = /IP\s*未授权|信任\s*IP/.test(bodyText)
-        ? `机场拒绝：当前 IP${m ? ' ' + m[1] : ''} 未授权，去机场用户中心添加信任 IP`
-        : `机场拒绝访问（HTTP ${status}），检查订阅链接是否失效`;
-      return { traffic: null, nodeCount: 0 };
-    }
-    return {
-      traffic: headerData || parseBodyInfo(bodyText),
-      nodeCount: countNodes(bodyText)
-    };
-  };
-
-  let bestNodeCount = 0;
-  let succeeded = false;
-  let foundTraffic = null;
-
-  const deadline = Date.now() + 20000; // 总时长上限，避免超过脚本超时
-  for (const userAgent of userAgents) {
-    if (Date.now() > deadline) break;
-    try {
-      const response = await ctx.http.get(url, {
-        timeout: 8000,
-        redirect: 'manual',
-        headers: { 'User-Agent': userAgent }
-      });
-      succeeded = true;
-
-      if (foundTraffic && bestNodeCount > 0) break;
-      const direct = await extract(response);
-      bestNodeCount = Math.max(bestNodeCount, direct.nodeCount);
-      if (direct.traffic && !foundTraffic) foundTraffic = direct.traffic;
-      if (foundTraffic && bestNodeCount > 0) return { traffic: foundTraffic, nodeCount: bestNodeCount };
-      if (foundTraffic) continue; // 有流量但没数出节点：换个客户端 UA 再取一次正文
-
-      const location = readHeader(response.headers, 'location');
-      if (location && response.status >= 300 && response.status < 400) {
-        const target = new URL(location, url).toString();
-        const redirected = await ctx.http.get(target, {
-          timeout: 8000,
-          redirect: 'follow',
-          headers: { 'User-Agent': userAgent }
-        });
-        const final = await extract(redirected);
-        bestNodeCount = Math.max(bestNodeCount, final.nodeCount);
-        if (final.traffic && !foundTraffic) foundTraffic = final.traffic;
-        if (foundTraffic && bestNodeCount > 0) return { traffic: foundTraffic, nodeCount: bestNodeCount };
-      }
-    } catch {
-      // 换下一个常见客户端标识继续尝试
-    }
-  }
-
-  if (!succeeded) throw new Error('订阅请求失败，请检查链接或网络');
-  if (!foundTraffic && !bestNodeCount && denied) throw new Error(denied);
-  return { traffic: foundTraffic, nodeCount: bestNodeCount };
-}
-
-// ---------------------------------------------------------------------------
-// 订阅配置
-// ---------------------------------------------------------------------------
-
-const MAX_SUBS = 4;
-
-function splitList(v) {
-  return String(v || '').split(/\s*[|\n]\s*/).map(s => s.trim()).filter(Boolean);
-}
-
-function readSubs(ctx) {
-  const env = ctx.env || {};
-  const subs = [];
-  // 方式一：SUB1_URL … SUB4_URL，各自可配名称 / 总量 / 重置日
-  for (let i = 1; i <= MAX_SUBS; i += 1) {
-    const url = String(env[`SUB${i}_URL`] || '').trim();
-    if (!url) continue;
-    subs.push({
-      url,
-      name: String(env[`SUB${i}_NAME`] || '').trim() || `订阅 ${i}`,
-      planGB: String(env[`SUB${i}_TOTAL_GB`] || '').trim(),
-      resetDay: String(env[`SUB${i}_RESET_DAY`] ?? '').trim(),
-    });
-  }
-  // 方式二：SUBSCRIPTION_URL 用 | 或换行分隔多个地址，名称 / 重置日 / 总量同样用 | 对应
-  const urls = splitList(env.SUBSCRIPTION_URL);
-  const names = splitList(env.SUBSCRIPTION_NAME);
-  const resets = splitList(env.RESET_DAY);
-  const totals = splitList(env.PLAN_TOTAL_GB);
-  urls.forEach((url, i) => {
-    if (subs.some(s => s.url === url)) return;
-    subs.push({
-      url,
-      name: names[i] || (urls.length === 1 && names[0]) || `订阅 ${subs.length + 1}`,
-      planGB: totals[i] || totals[0] || '',
-      resetDay: resets[i] || resets[0] || '',
-    });
-  });
-  return subs.slice(0, MAX_SUBS);
-}
-
-// 总量优先级：Env 里填了 SUBn_TOTAL_GB 就用它 → 否则用上游 total → 两边都没有就写 ∞
-function applyPlanTotal(sub, traffic) {
+// 总量优先级：Env 的 TOTAL_GB → 订阅返回的 total → 都没有则 ∞
+function applyPlanTotal(cfg, traffic) {
   if (!traffic) return traffic;
-  const planGB = sub.planGB ? Number(sub.planGB) : NaN;
-  const hasPlan = Number.isFinite(planGB) && planGB > 0;
   const hasUpstreamTotal = Number.isFinite(traffic.total) && traffic.total > 0;
 
-  if (hasPlan) {
-    const total = planGB * (1024 ** 3);
+  if (cfg.planGB) {
+    const total = cfg.planGB * (1024 ** 3);
     const usedKnown = Number.isFinite(traffic.used);
     const remKnown = Number.isFinite(traffic.remaining);
     const used = usedKnown ? traffic.used : remKnown ? Math.max(0, total - traffic.remaining) : null;
     const remaining = usedKnown ? Math.max(0, total - used) : remKnown ? traffic.remaining : total;
-    return { ...traffic, total, used, remaining, unlimited: false, totalUnknown: false, partial: false, totalEstimated: !hasUpstreamTotal };
+    return {
+      ...traffic,
+      total,
+      used,
+      remaining,
+      unlimited: false,
+      totalUnknown: false,
+      totalEstimated: !hasUpstreamTotal,
+    };
   }
 
   if (hasUpstreamTotal || traffic.unlimited) return traffic;
 
-  // 上游没给 total、Env 也没填：不编造总量，直接 ∞
   return {
     ...traffic,
     total: Infinity,
     remaining: Number.isFinite(traffic.remaining) ? traffic.remaining : Infinity,
     unlimited: !Number.isFinite(traffic.remaining),
     totalUnknown: true,
-    partial: false
   };
 }
 
-function dayKey(d) {
-  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+/* ---------------------------------------------------------------------------
+ * 订阅正文里的节点识别
+ * ------------------------------------------------------------------------- */
+
+const URI_SCHEMES = ['vmess://', 'vless://', 'trojan://', 'hysteria2://', 'hy2://', 'tuic://', 'ssr://', 'ss://', 'snell://', 'anytls://', 'wireguard://', 'wg://', 'socks5://', 'socks://'];
+
+// Surge 格式节点行 `名称 = ss, host, port, ...`：去掉名称后就是合法的 Egern 策略描述符
+function surgeNodesFromText(text) {
+  if (!text) return [];
+  const nodes = [];
+  const re = /^[ \t]*([^#;\n=]+?)[ \t]*=[ \t]*(ss|ssr|vmess|vless|trojan|snell|tuic|hysteria2?|anytls|socks5(?:-tls)?|https?)[ \t]*,([^\n]*)$/gim;
+  let match;
+  while ((match = re.exec(text)) !== null) {
+    const name = match[1].trim();
+    const type = match[2].toLowerCase();
+    const rest = match[3].trim();
+    if (!rest) continue;
+    nodes.push({ name: name || type, descriptor: `${type}, ${rest}` });
+  }
+  return nodes;
 }
 
-// 今日已用：每天第一次刷新记下剩余量作为起点
+function urisFromText(text) {
+  if (!text) return [];
+  const raw = String(text);
+  const found = [];
+  for (const scheme of URI_SCHEMES) {
+    const re = new RegExp(`${scheme.replace(/\+/g, '\\+')}[^\\s"'<>\\\\]+`, 'g');
+    const matches = raw.match(re);
+    if (matches) found.push(...matches);
+  }
+  if (found.length) return found;
+
+  // 整段 base64（v2rayN / Shadowrocket 常见导出格式）
+  const trimmed = raw.trim();
+  if (trimmed.length > 20 && /^[A-Za-z0-9+/=_\-\s]+$/.test(trimmed)) {
+    const decoded = base64ToString(trimmed);
+    if (decoded) return urisFromText(decoded);
+  }
+  return [];
+}
+
+function countClashProxies(text) {
+  const flow = text.match(/^proxies:\s*\[([\s\S]*?)\]\s*$/m);
+  if (flow) {
+    const m = flow[1].match(/name:/g);
+    return m ? m.length : 0;
+  }
+  const startMatch = text.match(/^proxies:[ \t]*(#.*)?$/m);
+  if (!startMatch) return 0;
+  const rest = text.slice(startMatch.index + startMatch[0].length);
+  const endMatch = rest.match(/\n[^\s#\-][^\n]*:/);
+  const section = endMatch ? rest.slice(0, endMatch.index) : rest;
+  const nameMatches = section.match(/(^|\n)\s*-\s*(\{\s*)?['"]?name['"]?\s*:/g);
+  return nameMatches ? nameMatches.length : 0;
+}
+
+function countNodes(bodyText) {
+  if (!bodyText) return 0;
+  const raw = String(bodyText);
+  const surge = surgeNodesFromText(raw).length;
+  if (surge > 0) return surge;
+  const uris = urisFromText(raw);
+  if (uris.length > 0) return uris.length;
+  return countClashProxies(raw);
+}
+
+/* ---------------------------------------------------------------------------
+ * URI → 策略描述符
+ * 只转换语法能确认的协议；vmess / vless / tuic 参数过多且易错，这里跳过而不瞎猜
+ * ------------------------------------------------------------------------- */
+
+function descriptorFromSs(uri) {
+  const body = uri.slice(5).split('#')[0];
+  const parts = body.split('?');
+  const main = parts[0];
+  const query = parts[1] || '';
+  let method = '';
+  let password = '';
+  let host = null;
+  let port = null;
+
+  const at = main.lastIndexOf('@');
+  if (at >= 0) {
+    let userinfo = main.slice(0, at);
+    if (userinfo.indexOf(':') < 0) userinfo = base64ToString(decodeURIComponent(userinfo));
+    const sep = userinfo.indexOf(':');
+    if (sep < 0) return null;
+    method = userinfo.slice(0, sep);
+    password = userinfo.slice(sep + 1);
+    [host, port] = splitHostPort(main.slice(at + 1));
+  } else {
+    const decoded = base64ToString(decodeURIComponent(main));
+    const at2 = decoded.lastIndexOf('@');
+    if (at2 < 0) return null;
+    const cred = decoded.slice(0, at2);
+    const sep = cred.indexOf(':');
+    if (sep < 0) return null;
+    method = cred.slice(0, sep);
+    password = cred.slice(sep + 1);
+    [host, port] = splitHostPort(decoded.slice(at2 + 1));
+  }
+
+  if (!host || !port || !method) return null;
+
+  const out = ['ss', host, port, `encrypt-method=${surgeValue(method)}`, `password=${surgeValue(password)}`];
+  const plugin = String(parseQuery(query).plugin || '');
+  if (/obfs/i.test(plugin)) {
+    const obfs = plugin.match(/obfs=([^;]+)/);
+    const obfsHost = plugin.match(/obfs-host=([^;]+)/);
+    if (obfs) out.push(`obfs=${obfs[1]}`);
+    if (obfsHost) out.push(`obfs-host=${obfsHost[1]}`);
+  }
+  return out.join(', ');
+}
+
+function parseShareUrl(uri, fallbackScheme) {
+  const tail = uri.slice(uri.indexOf('://') + 3).split('#')[0];
+  const match = tail.match(/^(?:([^@]*)@)?([^/?]+)(\/[^?]*)?(?:\?(.*))?$/);
+  if (!match) return null;
+  const port = splitHostPort(match[2]);
+  if (!port[0] || !port[1]) return null;
+  return {
+    credentials: match[1] ? match[1].split(':') : [],
+    host: port[0],
+    port: port[1],
+    params: parseQuery(match[4] || ''),
+    scheme: fallbackScheme,
+  };
+}
+
+function descriptorFromTrojan(uri) {
+  const parsed = parseShareUrl(uri);
+  if (!parsed) return null;
+  const password = decodeURIComponent(parsed.credentials[0] || '');
+  if (!password) return null;
+  const out = ['trojan', parsed.host, parsed.port, `password=${surgeValue(password)}`];
+  const sni = parsed.params.sni || parsed.params.peer;
+  if (sni) out.push(`sni=${sni}`);
+  if (parsed.params.allowInsecure === '1' || parsed.params.insecure === '1') out.push('skip-cert-verify=true');
+  if ((parsed.params.type || '').toLowerCase() === 'ws') {
+    out.push('ws=true', `ws-path=${parsed.params.path || '/'}`);
+    if (parsed.params.host) out.push(`ws-headers=Host:${parsed.params.host}`);
+  }
+  return out.join(', ');
+}
+
+function descriptorFromHy2(uri) {
+  const parsed = parseShareUrl(uri);
+  if (!parsed) return null;
+  const auth = decodeURIComponent(parsed.credentials[0] || '');
+  if (!auth) return null;
+  const out = ['hysteria2', parsed.host, parsed.port, `password=${surgeValue(auth)}`];
+  const sni = parsed.params.sni || parsed.params.peer;
+  if (sni) out.push(`sni=${sni}`);
+  if (parsed.params.insecure === '1' || parsed.params.allowInsecure === '1') out.push('skip-cert-verify=true');
+  if ((parsed.params.obfs || '').toLowerCase() === 'salamander' && parsed.params['obfs-password']) {
+    out.push(`salamander-password=${surgeValue(parsed.params['obfs-password'])}`);
+  }
+  return out.join(', ');
+}
+
+function descriptorFromSocks(uri) {
+  const parsed = parseShareUrl(uri);
+  if (!parsed) return null;
+  const out = ['socks5', parsed.host, parsed.port];
+  const user = decodeURIComponent(parsed.credentials[0] || '');
+  const pass = decodeURIComponent(parsed.credentials[1] || '');
+  if (user) out.push(`username=${surgeValue(user)}`);
+  if (pass) out.push(`password=${surgeValue(pass)}`);
+  return out.join(', ');
+}
+
+function descriptorFromHttp(uri) {
+  const isTls = /^https:\/\//i.test(uri);
+  const parsed = parseShareUrl(uri);
+  if (!parsed) return null;
+  const user = decodeURIComponent(parsed.credentials[0] || '');
+  const pass = decodeURIComponent(parsed.credentials[1] || '');
+  // 没有凭据的地址多半是网页而不是节点，不拿来做策略描述符
+  if (!user) return null;
+  return [isTls ? 'https' : 'http', parsed.host, parsed.port, surgeValue(user), surgeValue(pass)].join(', ');
+}
+
+function descriptorFromUri(uri) {
+  const text = String(uri || '').trim();
+  const lower = text.toLowerCase();
+  try {
+    if (lower.startsWith('ss://')) return descriptorFromSs(text);
+    if (lower.startsWith('trojan://')) return descriptorFromTrojan(text);
+    if (lower.startsWith('hysteria2://') || lower.startsWith('hy2://')) return descriptorFromHy2(text);
+    if (lower.startsWith('socks5://') || lower.startsWith('socks://')) return descriptorFromSocks(text);
+    if (lower.startsWith('http://') || lower.startsWith('https://')) return descriptorFromHttp(text);
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function nodesFromUris(uris) {
+  const nodes = [];
+  (uris || []).forEach((uri, index) => {
+    const descriptor = descriptorFromUri(uri);
+    if (!descriptor) return;
+    const scheme = uri.slice(0, uri.indexOf('://')).replace(/:$/, '');
+    nodes.push({ name: `${scheme.toUpperCase()} ${index + 1}`, descriptor });
+  });
+  return nodes;
+}
+
+/* ---------------------------------------------------------------------------
+ * 订阅请求
+ * ------------------------------------------------------------------------- */
+
+async function fetchSubscription(ctx, cfg) {
+  const agents = [...new Set([cfg.ua, ...CLIENT_AGENTS].filter(Boolean))];
+  const deadline = Date.now() + FETCH_BUDGET;
+  let traffic = null;
+  let nodes = [];
+  let nodeCount = 0;
+  let denied = '';
+  let responded = false;
+
+  const consume = async response => {
+    const headerData = parseUserInfo(readHeader(response && response.headers, 'subscription-userinfo'));
+    let text = '';
+    try {
+      text = await response.text();
+    } catch {
+      text = '';
+    }
+    const status = Number((response && response.status) || 0);
+    if (!headerData && (status >= 400 || /访问被拒绝|IP\s*未授权|信任\s*IP/.test(text))) {
+      const m = text.match(/当前\s*IP[：:]\s*(?:<[^>]+>\s*)*([0-9a-fA-F.:]+)/);
+      denied = /IP\s*未授权|信任\s*IP/.test(text)
+        ? `机场拒绝：当前 IP${m ? ' ' + m[1] : ''} 未授权，去机场用户中心添加信任 IP`
+        : `机场拒绝访问（HTTP ${status}），检查订阅链接是否失效`;
+      return { traffic: null, nodes: [], nodeCount: 0 };
+    }
+
+    const surgeNodes = surgeNodesFromText(text);
+    const converted = surgeNodes.length ? [] : nodesFromUris(urisFromText(text));
+    const parsedNodes = surgeNodes.length ? surgeNodes : converted;
+    return {
+      traffic: headerData || parseBodyInfo(text),
+      nodes: parsedNodes,
+      nodeCount: parsedNodes.length || countNodes(text),
+    };
+  };
+
+  for (const agent of agents) {
+    if (Date.now() > deadline) break;
+    if (traffic && nodes.length > 0) break;
+    try {
+      const response = await ctx.http.get(cfg.url, {
+        timeout: 8000,
+        redirect: 'manual',
+        headers: { 'User-Agent': agent },
+      });
+      responded = true;
+      let result = await consume(response);
+
+      const location = readHeader(response.headers, 'location');
+      if (!result.traffic && location && response.status >= 300 && response.status < 400) {
+        const target = new URL(location, cfg.url).toString();
+        const redirected = await ctx.http.get(target, {
+          timeout: 8000,
+          redirect: 'follow',
+          headers: { 'User-Agent': agent },
+        });
+        result = await consume(redirected);
+      }
+
+      if (!traffic && result.traffic) traffic = result.traffic;
+      if (result.nodes.length > nodes.length) nodes = result.nodes;
+      if (result.nodeCount > nodeCount) nodeCount = result.nodeCount;
+      if (traffic && nodes.length > 0) break;
+    } catch {
+      // 换下一个常见客户端标识继续尝试
+    }
+  }
+
+  if (!responded) throw new Error('订阅请求失败，请检查链接或网络');
+  if (!traffic && !nodeCount && denied) throw new Error(denied);
+  return { traffic, nodes, nodeCount };
+}
+
+/* ---------------------------------------------------------------------------
+ * 测速
+ * ------------------------------------------------------------------------- */
+
+function buildTargets(cfg, state) {
+  if (cfg.policyName) {
+    return {
+      mode: 'policy',
+      label: `策略 ${cfg.policyName}`,
+      targets: [{ name: cfg.policyName, policy: cfg.policyName }],
+    };
+  }
+  if (state && state.nodes && state.nodes.length) {
+    return {
+      mode: 'nodes',
+      label: `${state.nodes.length} 节点`,
+      targets: state.nodes.slice(0, cfg.sample).map(node => ({ name: node.name, descriptor: node.descriptor })),
+    };
+  }
+  return { mode: 'default', label: '默认路由', targets: [{ name: '默认路由' }] };
+}
+
+async function measureTargets(ctx, cfg, targets) {
+  const deadline = Date.now() + MEASURE_BUDGET;
+
+  const probe = async target => {
+    let best = null;
+    let error = '';
+    for (let attempt = 0; attempt < TEST_ATTEMPTS; attempt += 1) {
+      if (Date.now() > deadline) {
+        error = error || '超时';
+        break;
+      }
+      const started = Date.now();
+      try {
+        const options = {
+          timeout: REQUEST_TIMEOUT,
+          redirect: 'follow',
+          credentials: 'omit',
+          headers: PROBE_HEADERS,
+        };
+        if (target.policy) options.policy = target.policy;
+        else if (target.descriptor) options.policyDescriptor = target.descriptor;
+
+        const response = await ctx.http.get(bust(cfg.testUrl, started), options);
+        const ms = Date.now() - started;
+        if (response && Number(response.status) > 0) {
+          if (best == null || ms < best) best = ms;
+          break;
+        }
+        error = '无响应';
+      } catch (err) {
+        error = String((err && (err.message || err.error)) || err || '连接失败');
+      }
+    }
+    return { name: target.name, ms: best, error: best == null ? error : '' };
+  };
+
+  const results = await Promise.all(targets.map(probe));
+  const ok = results.filter(item => item.ms != null).slice().sort((a, b) => a.ms - b.ms);
+  const failed = results.filter(item => item.ms == null);
+
+  if (!ok.length) {
+    return {
+      ok: false,
+      best: null,
+      worst: null,
+      average: null,
+      successCount: 0,
+      totalCount: results.length,
+      error: (failed[0] && failed[0].error) || '测速失败',
+      rows: results,
+    };
+  }
+
+  const sum = ok.reduce((acc, item) => acc + item.ms, 0);
+  return {
+    ok: true,
+    best: ok[0].ms,
+    worst: ok[ok.length - 1].ms,
+    average: Math.round(sum / ok.length),
+    successCount: ok.length,
+    totalCount: results.length,
+    error: '',
+    rows: ok.concat(failed),
+  };
+}
+
+/* ---------------------------------------------------------------------------
+ * 加载 + 缓存
+ * ------------------------------------------------------------------------- */
+
+function dayKey(date) {
+  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+}
+
+function safeGet(ctx, key) {
+  try {
+    return ctx.storage && ctx.storage.getJSON ? ctx.storage.getJSON(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeSet(ctx, key, value) {
+  try {
+    if (ctx.storage && ctx.storage.setJSON) ctx.storage.setJSON(key, value);
+  } catch {
+    // 存储不可用时只是缺今日统计，不影响主数据
+  }
+}
+
+// 今日已用：当天第一次刷新记下剩余量作为起点
 function todayUsed(ctx, key, traffic) {
   if (!traffic || traffic.unlimited || !Number.isFinite(traffic.remaining)) return null;
   const k = `${key}.day`;
   const today = dayKey(new Date());
-  let snap = null;
-  try { snap = ctx.storage?.getJSON(k); } catch {}
-  if (!snap || snap.date !== today || traffic.remaining > snap.start + 1048576) {
-    snap = { date: today, start: traffic.remaining };
-    try { ctx.storage?.setJSON(k, snap); } catch {}
+  let snapshot = safeGet(ctx, k);
+  if (!snapshot || snapshot.date !== today || traffic.remaining > snapshot.start + 1048576) {
+    snapshot = { date: today, start: traffic.remaining };
+    safeSet(ctx, k, snapshot);
   }
-  const used = Math.max(0, snap.start - traffic.remaining);
-  // 近 7 天每日用量历史
+  const used = Math.max(0, snapshot.start - traffic.remaining);
+
   const hk = `${key}.hist`;
-  let hist = {};
-  try { hist = ctx.storage?.getJSON(hk) || {}; } catch {}
+  const hist = safeGet(ctx, hk) || {};
   hist[today] = used;
   const keep = {};
-  for (let i = 0; i < 8; i++) { const d = dayKey(new Date(Date.now() - i * 86400000)); if (hist[d] != null) keep[d] = hist[d]; }
-  try { ctx.storage?.setJSON(hk, keep); } catch {}
+  for (let i = 0; i < 8; i += 1) {
+    const d = dayKey(new Date(Date.now() - i * 86400000));
+    if (hist[d] != null) keep[d] = hist[d];
+  }
+  safeSet(ctx, hk, keep);
   return used;
 }
 
 function readHist(ctx, key) {
-  let hist = {};
-  try { hist = ctx.storage?.getJSON(`${key}.hist`) || {}; } catch {}
+  const hist = safeGet(ctx, `${key}.hist`) || {};
   const arr = [];
-  for (let i = 6; i >= 0; i--) { const d = dayKey(new Date(Date.now() - i * 86400000)); arr.push(hist[d] == null ? null : hist[d]); }
-  return arr; // 旧 → 今天
+  for (let i = 6; i >= 0; i -= 1) {
+    const d = dayKey(new Date(Date.now() - i * 86400000));
+    arr.push(hist[d] == null ? null : hist[d]);
+  }
+  return arr;
 }
 
-async function loadOne(ctx, sub) {
-  const key = storageKey(sub.url);
-  const ua = String(ctx.env?.SUBSCRIPTION_USER_AGENT || '').trim();
+async function loadSubscription(ctx, cfg) {
+  const key = storageKey(cfg.url);
+  const cached = safeGet(ctx, key);
+
   try {
-    const fetched = await fetchSubscription(ctx, sub.url, ua);
-    let prev = null;
-    try { prev = ctx.storage?.getJSON(key); } catch {}
-    // 本次没数到节点时沿用上次成功数到的节点数
-    if (!(fetched.nodeCount > 0) && prev?.nodeCount > 0) fetched.nodeCount = prev.nodeCount;
-    // 上次有流量、这次没拿到：别用「仅节点」覆盖，走缓存并提示
-    if (!fetched.traffic && prev?.traffic) throw new Error('本次机场未返回用量，显示上次数据');
-    if (fetched.traffic) {
-      const result = { mode: 'live', traffic: applyPlanTotal(sub, fetched.traffic), nodeCount: fetched.nodeCount, updatedAt: Date.now() };
-      ctx.storage?.setJSON(key, result);
-      const today = todayUsed(ctx, key, result.traffic);
-      return { ...sub, ...result, today, hist: readHist(ctx, key) };
-    }
-    if (fetched.nodeCount > 0) {
-      const result = { mode: 'nodesOnly', nodeCount: fetched.nodeCount, updatedAt: Date.now() };
-      ctx.storage?.setJSON(key, result);
-      return { ...sub, ...result };
-    }
-    throw new Error('订阅未返回可识别的流量信息');
+    const fetched = await fetchSubscription(ctx, cfg);
+    // 上次有流量、这次没拿到：不覆盖缓存，按缓存展示并提示
+    if (!fetched.traffic && cached && cached.traffic) throw new Error('本次机场未返回用量，显示上次数据');
+    if (!fetched.traffic && !fetched.nodeCount) throw new Error('订阅未返回可识别的流量信息');
+
+    const traffic = fetched.traffic ? applyPlanTotal(cfg, fetched.traffic) : null;
+    const nodeCount = fetched.nodeCount || (cached && cached.nodeCount) || 0;
+    const updatedAt = Date.now();
+
+    safeSet(ctx, key, { traffic, nodeCount, updatedAt });
+
+    return {
+      traffic,
+      nodes: fetched.nodes,
+      nodeCount,
+      updatedAt,
+      mode: traffic ? 'live' : 'nodesOnly',
+      error: '',
+      today: traffic ? todayUsed(ctx, key, traffic) : null,
+      hist: readHist(ctx, key),
+    };
   } catch (error) {
-    const msg = String(error?.message || error || '加载失败');
-    const cached = ctx.storage?.getJSON(key);
+    const message = String((error && error.message) || error || '加载失败');
     if (cached && (cached.traffic || cached.nodeCount)) {
-      const today = cached.traffic ? todayUsed(ctx, key, cached.traffic) : null;
-      return { ...sub, ...cached, mode: 'stale', error: msg, today, hist: readHist(ctx, key) };
+      return {
+        traffic: cached.traffic || null,
+        nodes: [],
+        nodeCount: cached.nodeCount || 0,
+        updatedAt: cached.updatedAt || 0,
+        mode: 'stale',
+        error: message,
+        today: cached.traffic ? todayUsed(ctx, key, cached.traffic) : null,
+        hist: readHist(ctx, key),
+      };
     }
-    return { ...sub, mode: 'error', error: msg };
+    return {
+      traffic: null,
+      nodes: [],
+      nodeCount: 0,
+      updatedAt: 0,
+      mode: 'error',
+      error: message,
+      today: null,
+      hist: [null, null, null, null, null, null, null],
+    };
   }
 }
 
-async function loadAll(ctx) {
-  const subs = readSubs(ctx);
-  if (!subs.length) return [];
-  return Promise.all(subs.map(s => loadOne(ctx, s)));
-}
+/* ---------------------------------------------------------------------------
+ * 计算
+ * ------------------------------------------------------------------------- */
 
-// ---------------------------------------------------------------------------
-// 计算
-// ---------------------------------------------------------------------------
+const RESET_TZ_OFFSET = 8 * 3600000;
 
 function daysUntil(ts) {
   if (!ts) return null;
   return Math.ceil((ts - Date.now()) / 86400000);
 }
 
-// 重置日留空 = 永久；填 N = UTC+8 每月 N 号 0 点（自动适配大小月）
-const RESET_TZ_OFFSET = 8 * 3600000;
-
-function resetDayOf(resetDayStr) {
-  const raw = String(resetDayStr == null ? '' : resetDayStr).trim();
-  if (!raw || /^(0|off|no|none|不重置|永久|不限)$/i.test(raw)) return 0;
-  const day = Math.floor(Number(raw));
+function resetDayOf(raw) {
+  const text = String(raw == null ? '' : raw).trim();
+  if (!text || /^(0|off|no|none|不重置|永久|不限)$/i.test(text)) return 0;
+  const day = Math.floor(Number(text));
   if (!Number.isFinite(day) || day < 1 || day > 31) return 0;
   return day;
 }
 
-function nextReset(resetDayStr) {
-  const resetDay = resetDayOf(resetDayStr);
+function nextReset(raw) {
+  const resetDay = resetDayOf(raw);
   if (resetDay === 0) return null;
   const nowUtc8 = new Date(Date.now() + RESET_TZ_OFFSET);
   const year = nowUtc8.getUTCFullYear();
@@ -460,7 +793,10 @@ function nextReset(resetDayStr) {
   let target = Date.UTC(ty, tm, Math.min(resetDay, lastDay(ty, tm)));
   if (target < todayIndex) {
     tm += 1;
-    if (tm > 11) { tm = 0; ty += 1; }
+    if (tm > 11) {
+      tm = 0;
+      ty += 1;
+    }
     target = Date.UTC(ty, tm, Math.min(resetDay, lastDay(ty, tm)));
   }
   return { days: Math.round((target - todayIndex) / 86400000), date: target - RESET_TZ_OFFSET };
@@ -472,16 +808,13 @@ function pctLeft(t) {
   return Math.max(0, Math.min(1, t.remaining / t.total));
 }
 
-// 剩余量是否已知（∞ 不限量也算已知，只有纯未知总量且无剩余才算未知）
 function remainKnown(t) {
   return !!t && (t.unlimited === true || Number.isFinite(t.remaining));
 }
 
-// 圆环 / 进度条比例：不限量 / 无穷画满，未知画空
 function ringPct(t) {
   if (!t) return 0;
-  if (t.unlimited) return 1;
-  if (!Number.isFinite(t.total)) return 1;
+  if (t.unlimited || !Number.isFinite(t.total)) return 1;
   const p = pctLeft(t);
   return p == null ? 0 : p;
 }
@@ -493,15 +826,13 @@ function pctLabel(t) {
   return p == null ? '∞' : `${Math.round(p * 100)}%`;
 }
 
-// 主数值标题：剩余量已知显示「剩余流量」，只有已用量时退回「已用流量」
 function valueTitle(t) {
   return remainKnown(t) ? '剩余流量' : '已用流量';
 }
 
 function totalLabel(t) {
   if (!t) return '--';
-  if (t.unlimited) return '∞';
-  if (!Number.isFinite(t.total)) return '∞';
+  if (t.unlimited || !Number.isFinite(t.total)) return '∞';
   return `${t.totalEstimated ? '≈' : ''}${fmtBytes(t.total)}`;
 }
 
@@ -515,9 +846,9 @@ function fmtBytes(bytes, decimals = 1) {
 }
 
 function splitBytes(bytes) {
-  const s = fmtBytes(bytes);
-  const k = s.lastIndexOf(' ');
-  return k > 0 ? { n: s.slice(0, k), u: s.slice(k + 1) } : { n: s, u: '' };
+  const text = fmtBytes(bytes);
+  const index = text.lastIndexOf(' ');
+  return index > 0 ? { n: text.slice(0, index), u: text.slice(index + 1) } : { n: text, u: '' };
 }
 
 function fmtDate(ts) {
@@ -527,64 +858,75 @@ function fmtDate(ts) {
 }
 
 function fmtTime(ts) {
+  if (!ts) return '--';
   const d = new Date(ts);
   return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-// 月底 / 重置 / 到期 中最近的一个，用于算「日均可用」
-function dailyBudget(s) {
-  const t = s.traffic;
-  if (!t || t.unlimited || !Number.isFinite(t.remaining)) return null;
-  const cands = [];
-  const r = nextReset(s.resetDay);
-  if (r) cands.push(Math.max(1, r.days));
-  const e = daysUntil(t.expireAt);
-  if (e != null && e > 0) cands.push(e);
-  if (!cands.length) return null;
-  return t.remaining / Math.min(...cands);
+function fmtMs(ms) {
+  if (ms == null || !Number.isFinite(ms)) return '--';
+  return ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${Math.round(ms)} ms`;
 }
 
-// 按近 7 天（不含今天）平均用量预测还能用多少天
-function forecast(s) {
-  const t = s.traffic;
+function latencyTone(ms) {
+  if (ms == null) return C.fail;
+  if (ms <= 150) return C.ok;
+  if (ms <= 400) return C.warn;
+  return C.fail;
+}
+
+function dailyBudget(state) {
+  const t = state.traffic;
+  if (!t || t.unlimited || !Number.isFinite(t.remaining)) return null;
+  const candidates = [];
+  const reset = nextReset(state.resetDay);
+  if (reset) candidates.push(Math.max(1, reset.days));
+  const expire = daysUntil(t.expireAt);
+  if (expire != null && expire > 0) candidates.push(expire);
+  if (!candidates.length) return null;
+  return t.remaining / Math.min(...candidates);
+}
+
+function forecast(state) {
+  const t = state.traffic;
   if (!t) return { text: '--', color: C.dim };
   if (t.unlimited) return { text: '∞ 不限量', color: C.ok };
   if (!Number.isFinite(t.remaining)) return { text: '∞', color: C.dim };
-  const past = (s.hist || []).slice(0, 6).filter(v => v != null && v > 0);
-  const vals = past.length ? past : (s.today > 0 ? [s.today] : []);
-  if (!vals.length) return { text: '用量统计中…', color: C.dim };
-  const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+  const past = (state.hist || []).slice(0, 6).filter(v => v != null && v > 0);
+  const values = past.length ? past : state.today > 0 ? [state.today] : [];
+  if (!values.length) return { text: '用量统计中…', color: C.dim };
+  const avg = values.reduce((a, b) => a + b, 0) / values.length;
   const days = Math.floor(t.remaining / avg);
-  const r = nextReset(s.resetDay);
-  const e = daysUntil(t.expireAt);
-  const limit = Math.min(...[r ? r.days : Infinity, e != null ? e : Infinity]);
+  const reset = nextReset(state.resetDay);
+  const expire = daysUntil(t.expireAt);
+  const limit = Math.min(...[reset ? reset.days : Infinity, expire != null ? expire : Infinity]);
   if (days > 999) return { text: '按近期速度 充足', color: C.ok };
-  if (Number.isFinite(limit) && days >= limit) return { text: `预计够用 ${days} 天 ✓`, color: C.ok };
-  if (Number.isFinite(limit)) return { text: `约 ${days} 天用完 · 早于重置`, color: C.warn };
-  return { text: `预计还能用 ${days} 天`, color: days <= 7 ? C.warn : C.ok };
+  if (Number.isFinite(limit) && days >= limit) return { text: `够用 ${days} 天`, color: C.ok };
+  if (Number.isFinite(limit)) return { text: `约 ${days} 天用完`, color: C.warn };
+  return { text: `约 ${days} 天`, color: days <= 7 ? C.warn : C.ok };
 }
 
-function status(s) {
-  if (s.mode === 'error') return { label: '失败', color: C.fail };
-  if (s.mode === 'stale') return { label: '缓存', color: C.warn };
-  if (s.mode === 'nodesOnly') return { label: '节点', color: C.accent };
-  const t = s.traffic;
+function trafficStatus(state) {
+  if (state.mode === 'error') return { label: '失败', color: C.fail };
+  if (state.mode === 'stale') return { label: '缓存', color: C.warn };
+  if (!state.traffic) return { label: '无用量', color: C.warn };
+  const t = state.traffic;
   const days = daysUntil(t.expireAt);
   const p = pctLeft(t);
-  if ((Number.isFinite(t.remaining) && t.remaining <= 0) || (days != null && days <= 0)) return { label: '已到期', color: C.fail };
+  if ((Number.isFinite(t.remaining) && t.remaining <= 0) || (days != null && days <= 0)) {
+    return { label: '已到期', color: C.fail };
+  }
   if ((p != null && p <= 0.2) || (days != null && days <= 7)) return { label: '偏低', color: C.warn };
   return { label: '正常', color: C.ok };
 }
 
-// ---------------------------------------------------------------------------
-// 视觉：iOS 液态玻璃
-// ---------------------------------------------------------------------------
-
-const PALETTE = ['#BF5AF2', '#0A84FF', '#30D158', '#FF9F0A', '#FF375F', '#5E5CE6', '#64D2FF', '#FFD60A', '#AC8E68', '#FF6482'];
+/* ---------------------------------------------------------------------------
+ * 视觉
+ * ------------------------------------------------------------------------- */
 
 const C = {
   text: { light: '#000000', dark: '#FFFFFF' },
-  dim:  { light: '#3C3C4399', dark: '#EBEBF599' },
+  dim: { light: '#3C3C4399', dark: '#EBEBF599' },
   glass: { light: '#FFFFFFA6', dark: '#FFFFFF1A' },
   accent: '#BF5AF2',
   ok: '#30D158',
@@ -592,8 +934,6 @@ const C = {
   fail: '#FF453A',
 };
 
-// 统一渐变：四个组件共用同一套深度（浅色明度 97.6% → 93.6%，深色 14.5% → 6.8%），
-// 色相随当前时刻缓慢漂移，并按小时桶做确定性微调 —— 每次刷新都可能略有不同。
 const GRAD_HUE = 272;
 
 function gradHsl(h, s, l) {
@@ -604,9 +944,10 @@ function gradHsl(h, s, l) {
     const c = l / 100 - amp * Math.max(-1, Math.min(k - 3, 9 - k, 1));
     return Math.round(Math.max(0, Math.min(1, c)) * 255).toString(16).padStart(2, '0');
   };
-  return '#' + channel(0) + channel(8) + channel(4);
+  return `#${channel(0)}${channel(8)}${channel(4)}`;
 }
 
+// 深浅色统一渐变底，色相随时间缓慢漂移，与仓库其他小组件保持同一套视觉
 function softGradient() {
   const now = new Date();
   const hours = now.getHours() + now.getMinutes() / 60;
@@ -628,553 +969,592 @@ function softGradient() {
   };
 }
 
-function bg() {
-  return softGradient();
+function svgUri(svg) {
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
-function svgUri(svg) { return 'data:image/svg+xml,' + encodeURIComponent(svg); }
-
-// 本地 SVG 圆环，不依赖外部图片服务（更快、离线可用）
-function ringsSvg(values, size, stroke, gap) {
-  const h = size / 2;
-  let body = '';
-  values.forEach((v, i) => {
-    const r = h - stroke / 2 - i * (stroke + gap);
-    if (r <= stroke / 2) return;
-    const p = Math.max(0, Math.min(1, Number(v.pct) || 0));
-    body += `<circle cx='${h}' cy='${h}' r='${r.toFixed(2)}' fill='none' stroke='${v.color}' stroke-opacity='0.22' stroke-width='${stroke}'/>`;
-    if (p > 0) {
-      // 用 path 圆弧绘制进度，不依赖 stroke-dasharray
-      if (p >= 0.999) {
-        body += `<circle cx='${h}' cy='${h}' r='${r.toFixed(2)}' fill='none' stroke='${v.color}' stroke-width='${stroke}'/>`;
-      } else {
-        const a = p * 2 * Math.PI;
-        const x = (h + r * Math.sin(a)).toFixed(2), y = (h - r * Math.cos(a)).toFixed(2);
-        body += `<path d='M ${h} ${(h - r).toFixed(2)} A ${r.toFixed(2)} ${r.toFixed(2)} 0 ${p > 0.5 ? 1 : 0} 1 ${x} ${y}' fill='none' stroke='${v.color}' stroke-width='${stroke}' stroke-linecap='round'/>`;
-      }
-    }
-  });
+// 本地 SVG 圆环，不依赖外部图片服务
+function ringSvg(pct, color, size, stroke) {
+  const half = size / 2;
+  const radius = half - stroke / 2;
+  const p = Math.max(0, Math.min(1, Number(pct) || 0));
+  let body = `<circle cx='${half}' cy='${half}' r='${radius.toFixed(2)}' fill='none' stroke='${color}' stroke-opacity='0.22' stroke-width='${stroke}'/>`;
+  if (p >= 0.999) {
+    body += `<circle cx='${half}' cy='${half}' r='${radius.toFixed(2)}' fill='none' stroke='${color}' stroke-width='${stroke}'/>`;
+  } else if (p > 0) {
+    const angle = p * 2 * Math.PI;
+    const x = (half + radius * Math.sin(angle)).toFixed(2);
+    const y = (half - radius * Math.cos(angle)).toFixed(2);
+    body += `<path d='M ${half} ${(half - radius).toFixed(2)} A ${radius.toFixed(2)} ${radius.toFixed(2)} 0 ${p > 0.5 ? 1 : 0} 1 ${x} ${y}' fill='none' stroke='${color}' stroke-width='${stroke}' stroke-linecap='round'/>`;
+  }
   return svgUri(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${size} ${size}'>${body}</svg>`);
 }
 
-// 半圆仪表
-function gaugeSvg(pct, color, w) {
-  const stroke = 12, r = (w - stroke) / 2, cx = w / 2, cy = w / 2, h = w / 2 + stroke / 2;
-  const p = Math.max(0, Math.min(1, Number(pct) || 0));
-  const pt = a => [(cx - r * Math.cos(a)).toFixed(2), (cy - r * Math.sin(a)).toFixed(2)];
-  const [x0, y0] = pt(0), [x1, y1] = pt(Math.PI), [xp, yp] = pt(Math.PI * p);
-  let body = `<path d='M ${x0} ${y0} A ${r} ${r} 0 0 1 ${x1} ${y1}' fill='none' stroke='${color}' stroke-opacity='0.22' stroke-width='${stroke}' stroke-linecap='round'/>`;
-  if (p > 0.005) body += `<path d='M ${x0} ${y0} A ${r} ${r} 0 0 1 ${xp} ${yp}' fill='none' stroke='${color}' stroke-width='${stroke}' stroke-linecap='round'/>`;
-  return svgUri(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${w} ${h}'>${body}</svg>`);
+// 延迟半圆表：越慢弧越短
+function latencyGaugeSvg(ms, color, width) {
+  const p = ms == null ? 0 : Math.max(0, Math.min(1, ms / LATENCY_SCALE_MS));
+  const stroke = 11;
+  const radius = (width - stroke) / 2;
+  const cx = width / 2;
+  const cy = width / 2;
+  const height = width / 2 + stroke / 2;
+  const point = angle => [
+    (cx - radius * Math.cos(angle)).toFixed(2),
+    (cy - radius * Math.sin(angle)).toFixed(2),
+  ];
+  const [x0, y0] = point(0);
+  const [x1, y1] = point(Math.PI);
+  const [xp, yp] = point(Math.PI * p);
+  let body = `<path d='M ${x0} ${y0} A ${radius} ${radius} 0 0 1 ${x1} ${y1}' fill='none' stroke='${color}' stroke-opacity='0.22' stroke-width='${stroke}' stroke-linecap='round'/>`;
+  if (p > 0.005) {
+    body += `<path d='M ${x0} ${y0} A ${radius} ${radius} 0 0 1 ${xp} ${yp}' fill='none' stroke='${color}' stroke-width='${stroke}' stroke-linecap='round'/>`;
+  }
+  return svgUri(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${width} ${height}'>${body}</svg>`);
 }
 
-// 近 7 天用量柱状图（最后一根是今天）
+function barSvg(pct, color, w, h) {
+  const p = Math.max(0, Math.min(1, Number(pct) || 0));
+  const radius = h / 2;
+  const filled = p > 0 ? Math.max(h, w * p) : 0;
+  return svgUri(
+    `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${w} ${h}'><rect width='${w}' height='${h}' rx='${radius}' fill='${color}' fill-opacity='0.2'/>` +
+      (filled ? `<rect width='${filled.toFixed(1)}' height='${h}' rx='${radius}' fill='${color}'/>` : '') +
+      '</svg>'
+  );
+}
+
 function sparkSvg(values, color, w, h) {
-  const n = values.length, gap = 3, bw = (w - gap * (n - 1)) / n;
+  const n = values.length;
+  const gap = 3;
+  const bw = (w - gap * (n - 1)) / n;
   const max = Math.max(1, ...values.map(v => v || 0));
   let body = '';
   values.forEach((v, i) => {
     const x = (i * (bw + gap)).toFixed(1);
     const bh = v ? Math.max(2, (v / max) * h) : 2;
-    const op = v == null ? 0.15 : (i === n - 1 ? 1 : 0.55);
-    body += `<rect x='${x}' y='${(h - bh).toFixed(1)}' width='${bw.toFixed(1)}' height='${bh.toFixed(1)}' rx='${Math.min(2, bw / 2).toFixed(1)}' fill='${color}' fill-opacity='${op}'/>`;
+    const opacity = v == null ? 0.15 : i === n - 1 ? 1 : 0.55;
+    body += `<rect x='${x}' y='${(h - bh).toFixed(1)}' width='${bw.toFixed(1)}' height='${bh.toFixed(1)}' rx='${Math.min(2, bw / 2).toFixed(1)}' fill='${color}' fill-opacity='${opacity}'/>`;
   });
   return svgUri(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${w} ${h}'>${body}</svg>`);
 }
 
-// 近 7 天分组柱状图（多订阅大号用）
-function weekSvg(list, w, h) {
-  const n = 7, groupGap = 10, m = list.length || 1;
-  const gw = (w - groupGap * (n - 1)) / n;
-  const bw = Math.max(2, (gw - 2 * (m - 1)) / m);
-  const vals = list.map(s => (s.hist || [null, null, null, null, null, null, s.today]).map(v => v || 0));
-  const max = Math.max(1, ...vals.flat());
-  let body = '';
-  for (let d = 0; d < n; d++) {
-    list.forEach((s, k) => {
-      const v = vals[k][d] || 0;
-      const bh = v ? Math.max(2, (v / max) * (h - 1)) : 2;
-      const x = d * (gw + groupGap) + k * (bw + 2);
-      const op = v ? (d === n - 1 ? 1 : 0.6) : 0.15;
-      body += `<rect x='${x.toFixed(1)}' y='${(h - bh).toFixed(1)}' width='${bw.toFixed(1)}' height='${bh.toFixed(1)}' rx='${Math.min(2.5, bw / 2).toFixed(1)}' fill='${colorOf(k)}' fill-opacity='${op}'/>`;
-    });
-  }
-  return svgUri(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${w} ${h}'>${body}</svg>`);
-}
-
-function barSvg(pct, color, w, h) {
-  const p = Math.max(0, Math.min(1, Number(pct) || 0));
-  const r = h / 2, fw = p > 0 ? Math.max(h, w * p) : 0;
-  return svgUri(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${w} ${h}'><rect width='${w}' height='${h}' rx='${r}' fill='${color}' fill-opacity='0.2'/>` +
-    (fw ? `<rect width='${fw.toFixed(1)}' height='${h}' rx='${r}' fill='${color}'/>` : '') + `</svg>`);
-}
-
 function T(value, size, color, weight = 'regular', extra = {}) {
-  return { type: 'text', text: String(value), font: { size, weight }, textColor: color || C.text, maxLines: 1, minScale: 0.6, ...extra };
+  return {
+    type: 'text',
+    text: String(value),
+    font: { size, weight },
+    textColor: color || C.text,
+    maxLines: 1,
+    minScale: 0.6,
+    ...extra,
+  };
 }
 
 function icon(name, color, size = 12) {
   return { type: 'image', src: `sf-symbol:${name}`, width: size, height: size, color };
 }
 
-function dot(color) {
-  return { type: 'stack', width: 6, height: 6, borderRadius: 3, backgroundColor: color, children: [] };
+function dot(color, size = 6) {
+  return { type: 'stack', width: size, height: size, borderRadius: size / 2, backgroundColor: color, children: [] };
 }
 
 function glass(children, extra = {}) {
-  return { type: 'stack', direction: 'column', alignItems: 'start', gap: 6, padding: 12, borderRadius: 20, backgroundColor: C.glass, children, ...extra };
-}
-
-function colorOf(i) { return PALETTE[i % PALETTE.length]; }
-
-function lastUpdated(list) {
-  const ts = Math.max(0, ...list.map(s => s.updatedAt || 0));
-  return ts ? fmtTime(ts) : '--';
-}
-
-function header(list, title) {
-  const bad = list.filter(s => status(s).color !== C.ok).length;
   return {
-    type: 'stack', direction: 'row', alignItems: 'center', gap: 5,
-    children: [
-      icon('chart.pie.fill', C.accent, 13),
-      T(title, 13, C.text, 'semibold'),
-      { type: 'spacer' },
-      ...(bad ? [dot(C.warn)] : []),
-      T(`更新 ${lastUpdated(list)}`, 10, C.dim),
-    ],
+    type: 'stack',
+    direction: 'column',
+    alignItems: 'start',
+    gap: 6,
+    padding: 12,
+    borderRadius: 20,
+    backgroundColor: C.glass,
+    children,
+    ...extra,
   };
 }
 
-function bigRemain(t, size) {
-  const b = splitBytes(remainKnown(t) ? t.remaining : t.used);
+function bigRemain(traffic, size) {
+  const b = splitBytes(remainKnown(traffic) ? traffic.remaining : traffic.used);
   return {
-    type: 'stack', direction: 'row', alignItems: 'end', gap: 2,
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'end',
+    gap: 2,
     children: [T(b.n, size, C.text, 'bold'), T(b.u, Math.round(size * 0.45), C.dim, 'semibold')],
   };
 }
 
-function subLine(s) {
-  const t = s.traffic;
+function refreshAt(cfg) {
+  return new Date(Date.now() + cfg.refreshHours * 3600000).toISOString();
+}
+
+function countdownLine(state) {
   const parts = [];
-  const e = daysUntil(t.expireAt);
-  parts.push(e == null ? '长期有效' : `到期 ${Math.max(0, e)} 天`);
-  const r = nextReset(s.resetDay);
-  parts.push(r ? (r.days === 0 ? '今日重置' : `重置 ${r.days} 天`) : '永久');
-  if (s.nodeCount > 0) parts.push(`${s.nodeCount} 节点`);
+  if (state.traffic) {
+    const expire = daysUntil(state.traffic.expireAt);
+    parts.push(expire == null ? '长期有效' : `到期 ${Math.max(0, expire)} 天`);
+  }
+  const reset = nextReset(state.resetDay);
+  parts.push(reset ? (reset.days === 0 ? '今日重置' : `重置 ${reset.days} 天`) : '永久');
+  if (state.nodeCount > 0) parts.push(`${state.nodeCount} 节点`);
   return parts.join(' · ');
 }
 
-// 一条订阅的行（多订阅列表用）
-function subRow(s, i, barW, opts = {}) {
-  const color = colorOf(i);
-  const st = status(s);
-  if (!s.traffic) {
-    return {
-      type: 'stack', direction: 'column', alignItems: 'start', gap: 4,
-      children: [
-        { type: 'stack', direction: 'row', alignItems: 'center', gap: 5, children: [dot(color), T(s.name, 12, C.text, 'semibold'), { type: 'spacer' }, T(st.label, 10, st.color, 'semibold')] },
-        T(s.nodeCount > 0 ? `${s.nodeCount} 节点 · 未提供流量信息` : (s.error || '读取失败'), 10, C.dim),
-      ],
-    };
+/* ---------- 空状态 ---------- */
+
+function emptyWidget(cfg, message, detail, family) {
+  if (family === 'accessoryInline') {
+    return { type: 'widget', children: [{ type: 'text', text: `${cfg.name} ${message}`, maxLines: 1, minScale: 0.6 }] };
   }
-  const t = s.traffic;
-  const p = pctLeft(t);
   return {
-    type: 'stack', direction: 'column', alignItems: 'start', gap: 4,
+    type: 'widget',
+    padding: 14,
+    gap: 6,
+    backgroundGradient: softGradient(),
     children: [
       {
-        type: 'stack', direction: 'row', alignItems: 'center', gap: 5,
-        children: [
-          dot(st.color === C.ok ? color : st.color),
-          T(s.name, 12, C.text, 'semibold'),
-          { type: 'spacer' },
-          T(fmtBytes(remainKnown(t) ? t.remaining : t.used), opts.valueSize || 14, C.text, 'bold'),
-          T(`  ${pctLabel(t)}`, 10, color, 'semibold'),
-        ],
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 5,
+        children: [icon('chart.pie.fill', C.accent, 13), T(cfg.name, 13, C.text, 'semibold')],
       },
-      { type: 'image', src: barSvg(ringPct(t), color, barW, opts.barH || 4), width: barW, height: opts.barH || 4 },
-      ...(opts.detail ? [T(subLine(s) + (s.today != null ? ` · 今日 ${fmtBytes(s.today)}` : ''), 10, C.dim)] : []),
-    ],
-  };
-}
-
-function refreshAt(ctx) {
-  const v = Number(ctx.env?.REFRESH_HOURS);
-  const h = Number.isFinite(v) ? Math.min(24, Math.max(0.5, v)) : 2;
-  return new Date(Date.now() + h * 3600000).toISOString();
-}
-
-function titleOf(ctx, list) {
-  const t = String(ctx.env?.WIDGET_TITLE || '').trim();
-  if (t) return t;
-  return list.length === 1 ? list[0].name : '订阅流量';
-}
-
-function emptyWidget(ctx, message, sub) {
-  return {
-    type: 'widget', padding: 16, gap: 8, backgroundGradient: bg(),
-    children: [
-      { type: 'stack', direction: 'row', alignItems: 'center', gap: 5, children: [icon('chart.pie.fill', C.accent, 13), T('订阅流量', 13, C.text, 'semibold')] },
       { type: 'spacer' },
-      icon('link.badge.plus', C.dim, 22),
-      T(message, 14, C.text, 'semibold'),
-      T(sub, 10, C.dim, 'regular', { maxLines: 3 }),
+      icon('link.badge.plus', C.dim, 20),
+      T(message, 13.5, C.text, 'semibold', { maxLines: 2 }),
+      T(detail || '', 10, C.dim, 'regular', { maxLines: 3 }),
       { type: 'spacer' },
     ],
   };
 }
 
-/* ---------- 单订阅 ---------- */
+/* ---------- 小号 ---------- */
 
-function singleSmall(ctx, s) {
-  const t = s.traffic;
-  const p = pctLeft(t);
+function renderSmall(cfg, state, latency) {
+  const t = state.traffic;
+  const status = trafficStatus(state);
+  const tone = latency.ok ? latencyTone(latency.best) : C.dim;
+
   return {
-    type: 'widget', padding: 14, gap: 6, backgroundGradient: bg(), refreshAfter: refreshAt(ctx),
+    type: 'widget',
+    padding: 14,
+    gap: 5,
+    backgroundGradient: softGradient(),
+    refreshAfter: refreshAt(cfg),
     children: [
-      { type: 'stack', direction: 'row', alignItems: 'center', gap: 5, children: [icon('chart.pie.fill', C.accent, 12), T(s.name, 11.5, C.text, 'semibold'), { type: 'spacer' }, dot(status(s).color)] },
-      { type: 'spacer' },
       {
-        type: 'stack', direction: 'row', alignItems: 'center', gap: 8,
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 5,
         children: [
-          { type: 'stack', direction: 'column', alignItems: 'start', gap: 0, children: [T(valueTitle(t), 10, C.dim, 'medium'), bigRemain(t, 24)] },
-          { type: 'spacer' },
-          { type: 'image', src: ringsSvg([{ pct: ringPct(t), color: C.accent }], 100, 14, 0), width: 44, height: 44 },
+          icon('chart.pie.fill', C.accent, 12),
+          T(cfg.name, 11.5, C.text, 'semibold', { flex: 1 }),
+          dot(status.color, 6),
         ],
       },
       { type: 'spacer' },
-      T(subLine(s), 10, C.dim),
-      T(s.today != null ? `今日已用 ${fmtBytes(s.today)}` : `更新 ${fmtTime(s.updatedAt)}`, 10, C.dim),
-    ],
-  };
-}
-
-function singleMedium(ctx, s) {
-  const t = s.traffic;
-  const p = pctLeft(t);
-  const daily = dailyBudget(s);
-  const kv = (k, v) => ({ type: 'stack', direction: 'column', alignItems: 'start', gap: 1, flex: 1, children: [T(k, 10, C.dim), T(v, 13, C.text, 'semibold')] });
-  return {
-    type: 'widget', padding: 14, gap: 8, backgroundGradient: bg(), refreshAfter: refreshAt(ctx),
-    children: [
-      header([s], s.name),
       {
-        type: 'stack', direction: 'row', alignItems: 'center', gap: 12, flex: 1,
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 6,
         children: [
           {
-            type: 'stack', direction: 'column', alignItems: 'center', gap: 2, width: 96,
-            children: [
-              { type: 'image', src: ringsSvg([{ pct: ringPct(t), color: C.accent }], 120, 14, 0), width: 78, height: 78 },
-              T(t.unlimited ? '∞ 不限量' : (p == null ? '总量 ∞' : `剩 ${Math.round(p * 100)}%`), 11, C.accent, 'semibold'),
-            ],
+            type: 'stack',
+            direction: 'column',
+            alignItems: 'start',
+            gap: 0,
+            children: [T(valueTitle(t), 9.5, C.dim, 'medium'), bigRemain(t, 23)],
           },
-          glass([
-            T(valueTitle(t), 10, C.dim, 'medium'),
-            bigRemain(t, 26),
-            { type: 'stack', direction: 'row', gap: 8, children: [kv('已用', fmtBytes(t.used)), kv('总量', totalLabel(t)), kv('日均可用', daily == null ? '--' : fmtBytes(daily))] },
-            T(subLine(s) + (s.today != null ? ` · 今日 ${fmtBytes(s.today)}` : ''), 10, C.dim),
-          ], { flex: 1, gap: 4 }),
+          { type: 'spacer' },
+          { type: 'image', src: ringSvg(ringPct(t), C.accent, 100, 14), width: 42, height: 42 },
         ],
       },
+      {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 4,
+        children: [
+          icon('speedometer', tone, 11),
+          T(latency.ok ? fmtMs(latency.best) : '测速失败', 12.5, tone, 'bold'),
+          { type: 'spacer' },
+          T(latency.label || '', 9, C.dim, 'medium', { maxLines: 1, minScale: 0.5 }),
+        ],
+      },
+      { type: 'spacer' },
+      T(state.today != null ? `今日 ${fmtBytes(state.today)}` : countdownLine(state), 9.5, C.dim, 'regular', {
+        maxLines: 1,
+        minScale: 0.5,
+      }),
     ],
   };
 }
 
-function singleLarge(ctx, s) {
-  const t = s.traffic;
+/* ---------- 中号 ---------- */
+
+function renderMedium(cfg, state, latency) {
+  const t = state.traffic;
   const p = pctLeft(t);
-  const daily = dailyBudget(s);
-  const r = nextReset(s.resetDay);
-  const cell = (k, v, c) => glass([T(k, 10, C.dim, 'medium'), T(v, 15, c || C.text, 'bold')], { flex: 1, padding: [10, 12, 10, 12], borderRadius: 16, gap: 3 });
-  return {
-    type: 'widget', padding: 16, gap: 10, backgroundGradient: bg(), refreshAfter: refreshAt(ctx),
-    children: [
-      header([s], s.name),
-      {
-        type: 'stack', direction: 'row', alignItems: 'center', gap: 14,
+  const daily = dailyBudget(state);
+  const status = trafficStatus(state);
+  const tone = latency.ok ? latencyTone(latency.best) : C.fail;
+  const kv = (k, v) => ({
+    type: 'stack',
+    direction: 'column',
+    alignItems: 'start',
+    gap: 1,
+    flex: 1,
+    children: [T(k, 9.5, C.dim, 'medium'), T(v, 12.5, C.text, 'semibold')],
+  });
+
+  const latencyBlock = latency.ok
+    ? {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'end',
+        gap: 4,
         children: [
-          { type: 'image', src: ringsSvg([{ pct: ringPct(t), color: C.accent }], 140, 16, 0), width: 96, height: 96 },
-          { type: 'stack', direction: 'column', alignItems: 'start', gap: 2, children: [T(valueTitle(t), 11, C.dim, 'medium'), bigRemain(t, 34), T(p == null ? `状态 ${status(s).label}` : `剩余 ${Math.round(p * 100)}% · 状态 ${status(s).label}`, 11, C.accent, 'semibold')] },
+          T(fmtMs(latency.best), 19, tone, 'bold'),
+          T('最佳', 9, C.dim, 'medium'),
+          { type: 'spacer' },
+          T(`平均 ${fmtMs(latency.average)}`, 9.5, C.dim, 'medium'),
+          T(`${latency.successCount}/${latency.totalCount}`, 9.5, C.dim, 'medium'),
+        ],
+      }
+    : {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 4,
+        children: [
+          icon('exclamationmark.triangle.fill', C.fail, 10),
+          T('延迟测速失败', 11, C.fail, 'semibold'),
+          { type: 'spacer' },
+          T(latency.error || '', 9, C.dim, 'medium', { maxLines: 1, minScale: 0.5 }),
+        ],
+      };
+
+  return {
+    type: 'widget',
+    padding: [11, 12, 11, 12],
+    gap: 7,
+    backgroundGradient: softGradient(),
+    refreshAfter: refreshAt(cfg),
+    children: [
+      {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 5,
+        children: [
+          icon('chart.pie.fill', C.accent, 13),
+          T(cfg.name, 13, C.text, 'semibold', { flex: 1 }),
+          ...(status.label === '正常' ? [dot(status.color, 6)] : [dot(status.color, 6), T(status.label, 9.5, status.color, 'semibold')]),
+          T(`更新 ${fmtTime(state.updatedAt)}`, 9.5, C.dim, 'regular'),
+        ],
+      },
+      {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 10,
+        flex: 1,
+        children: [
+          {
+            type: 'stack',
+            direction: 'column',
+            alignItems: 'center',
+            gap: 2,
+            width: 82,
+            children: [
+              { type: 'image', src: ringSvg(ringPct(t), C.accent, 120, 14), width: 72, height: 72 },
+              T(t.unlimited ? '∞ 不限量' : p == null ? '总量 ∞' : `剩 ${Math.round(p * 100)}%`, 10, C.accent, 'semibold'),
+            ],
+          },
+          glass(
+            [
+              T(valueTitle(t), 9.5, C.dim, 'medium'),
+              bigRemain(t, 24),
+              {
+                type: 'stack',
+                direction: 'row',
+                gap: 6,
+                children: [kv('已用', fmtBytes(t.used)), kv('总量', totalLabel(t)), kv('日均', daily == null ? '--' : fmtBytes(daily))],
+              },
+              T(countdownLine(state), 9, C.dim, 'regular', { minScale: 0.5 }),
+            ],
+            { flex: 1, gap: 3, padding: [9, 11, 9, 11] }
+          ),
+        ],
+      },
+      glass(
+        [
+          {
+            type: 'stack',
+            direction: 'row',
+            alignItems: 'center',
+            gap: 5,
+            children: [
+              icon('speedometer', tone, 12),
+              T('延迟', 10, C.dim, 'medium'),
+              { type: 'spacer' },
+              T(latency.label || '', 9, C.dim, 'medium', { maxLines: 1 }),
+            ],
+          },
+          latencyBlock,
+          {
+            type: 'image',
+            src: barSvg(latency.ok ? Math.min(1, latency.best / LATENCY_SCALE_MS) : 0, tone, 290, 3),
+            width: 280,
+            height: 3,
+          },
+        ],
+        { gap: 3, padding: [8, 11, 8, 11], borderRadius: 14 }
+      ),
+    ],
+  };
+}
+
+/* ---------- 大号 ---------- */
+
+function renderLarge(cfg, state, latency) {
+  const t = state.traffic;
+  const p = pctLeft(t);
+  const daily = dailyBudget(state);
+  const reset = nextReset(state.resetDay);
+  const forecastInfo = forecast(state);
+  const status = trafficStatus(state);
+  const tone = latency.ok ? latencyTone(latency.best) : C.fail;
+
+  const cell = (label, value, color) =>
+    glass([T(label, 9.5, C.dim, 'medium'), T(value, 14, color || C.text, 'bold')], {
+      flex: 1,
+      padding: [9, 11, 9, 11],
+      borderRadius: 15,
+      gap: 2,
+    });
+
+  const nodeRows = latency.ok
+    ? latency.rows.slice(0, 4).map(row => ({
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 5,
+        children: [
+          dot(row.ms == null ? C.fail : latencyTone(row.ms), 5),
+          T(row.name, 10, C.text, 'medium', { flex: 1, maxLines: 1, minScale: 0.55 }),
+          T(row.ms == null ? '失败' : fmtMs(row.ms), 10, row.ms == null ? C.fail : latencyTone(row.ms), 'semibold'),
+        ],
+      }))
+    : [
+        {
+          type: 'stack',
+          direction: 'row',
+          alignItems: 'center',
+          gap: 4,
+          children: [
+            icon('exclamationmark.triangle.fill', C.fail, 10),
+            T(latency.error || '测速失败', 10, C.fail, 'medium', { flex: 1, maxLines: 2 }),
+          ],
+        },
+      ];
+
+  return {
+    type: 'widget',
+    padding: 16,
+    gap: 9,
+    backgroundGradient: softGradient(),
+    refreshAfter: refreshAt(cfg),
+    children: [
+      {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 5,
+        children: [
+          icon('chart.pie.fill', C.accent, 13),
+          T(cfg.name, 13, C.text, 'semibold', { flex: 1 }),
+          dot(status.color, 6),
+          T(`${status.label} · ${fmtTime(state.updatedAt)}`, 9.5, C.dim, 'regular'),
+        ],
+      },
+      {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 14,
+        children: [
+          { type: 'image', src: ringSvg(ringPct(t), C.accent, 140, 16), width: 92, height: 92 },
+          {
+            type: 'stack',
+            direction: 'column',
+            alignItems: 'start',
+            gap: 2,
+            children: [
+              T(valueTitle(t), 10.5, C.dim, 'medium'),
+              bigRemain(t, 32),
+              T(p == null ? totalLabel(t) : `剩余 ${Math.round(p * 100)}% · 共 ${totalLabel(t)}`, 10, C.accent, 'semibold'),
+            ],
+          },
           { type: 'spacer' },
         ],
       },
-      { type: 'image', src: barSvg(ringPct(t), C.accent, 300, 6), width: 300, height: 6 },
-      { type: 'stack', direction: 'row', gap: 8, children: [cell('下载', Number.isFinite(t.download) ? fmtBytes(t.download) : '--'), cell('上传', Number.isFinite(t.upload) ? fmtBytes(t.upload) : '--'), cell('今日已用', s.today == null ? '--' : fmtBytes(s.today))] },
-      { type: 'stack', direction: 'row', gap: 8, children: [cell('套餐总量', totalLabel(t)), cell('日均可用', daily == null ? '--' : fmtBytes(daily), C.ok), cell('节点', s.nodeCount > 0 ? `${s.nodeCount} 个` : '--')] },
-      { type: 'stack', direction: 'row', gap: 8, children: [cell('套餐到期', fmtDate(t.expireAt)), cell('流量重置', r ? (r.days === 0 ? '今日' : `${r.days} 天后`) : '永久', C.accent)] },
+      { type: 'image', src: barSvg(ringPct(t), C.accent, 300, 5), width: 300, height: 5 },
+      {
+        type: 'stack',
+        direction: 'row',
+        gap: 7,
+        children: [
+          cell('已用', fmtBytes(t.used)),
+          cell('今日已用', state.today == null ? '--' : fmtBytes(state.today)),
+          cell('日均可用', daily == null ? '--' : fmtBytes(daily), C.ok),
+        ],
+      },
+      {
+        type: 'stack',
+        direction: 'row',
+        gap: 7,
+        children: [
+          cell('套餐到期', fmtDate(t.expireAt)),
+          cell('流量重置', reset ? (reset.days === 0 ? '今日' : `${reset.days} 天后`) : '永久', C.accent),
+          cell('预测', forecastInfo.text, forecastInfo.color),
+        ],
+      },
+      glass(
+        [
+          {
+            type: 'stack',
+            direction: 'row',
+            alignItems: 'center',
+            gap: 5,
+            children: [
+              icon('speedometer', tone, 12),
+              T('延迟测速', 10.5, C.dim, 'medium'),
+              { type: 'spacer' },
+              T(latency.label || '', 9, C.dim, 'medium', { maxLines: 1 }),
+              T(`${latency.successCount}/${latency.totalCount}`, 9, C.dim, 'medium'),
+            ],
+          },
+          {
+            type: 'stack',
+            direction: 'row',
+            alignItems: 'end',
+            gap: 6,
+            children: [
+              T(latency.ok ? fmtMs(latency.best) : '--', 24, tone, 'bold'),
+              T('最佳', 9.5, C.dim, 'medium'),
+              { type: 'spacer' },
+              T(latency.ok ? `平均 ${fmtMs(latency.average)}` : '-', 10, C.dim, 'medium'),
+              latency.ok ? T(`最差 ${fmtMs(latency.worst)}`, 10, C.dim, 'medium') : T('', 10, C.dim),
+            ],
+          },
+          ...nodeRows,
+          { type: 'image', src: latencyGaugeSvg(latency.best, tone, 64), width: 64, height: 38 },
+          { type: 'image', src: sparkSvg(state.hist, C.accent, 290, 20), width: 280, height: 18 },
+        ],
+        { gap: 4, padding: [9, 11, 9, 11], borderRadius: 15 }
+      ),
       { type: 'spacer' },
     ],
-  };
-}
-
-/* ---------- 多订阅 ---------- */
-
-function multiSmall(ctx, list) {
-  const shown = list.slice(0, 3);
-  const withT = shown.filter(s => s.traffic && !s.traffic.unlimited && Number.isFinite(s.traffic.remaining));
-  const sumRemain = withT.reduce((a, s) => a + s.traffic.remaining, 0);
-  const sumToday = shown.reduce((a, s) => a + (s.today || 0), 0);
-  const two = shown.length <= 2;
-  return {
-    type: 'widget', padding: 14, gap: two ? 7 : 8, backgroundGradient: bg(), refreshAfter: refreshAt(ctx),
-    children: [
-      { type: 'stack', direction: 'row', alignItems: 'center', gap: 5, children: [icon('chart.pie.fill', C.accent, 12), T(titleOf(ctx, list), 11.5, C.text, 'semibold'), { type: 'spacer' }, T(lastUpdated(list), 9, C.dim)] },
-      ...(two ? [{ type: 'stack', direction: 'column', alignItems: 'start', gap: 0, children: [T('合计剩余', 9, C.dim, 'medium'), bigRemain(withT.length ? { remaining: sumRemain } : {}, 24)] }] : []),
-      { type: 'spacer' },
-      ...shown.map((s, i) => subRow(s, i, 126, { valueSize: 12, barH: 3 })),
-      { type: 'spacer' },
-      T(list.length > 3 ? `共 ${list.length} 个 · 今日 ${fmtBytes(sumToday)}` : `今日已用 ${fmtBytes(sumToday)}`, 10, C.accent, 'semibold'),
-    ],
-  };
-}
-
-// 详情卡（两订阅中号 / 大号网格共用）
-function detailCard(s, i, o = {}) {
-  const F = { name: o.name || 11, big: o.big || 19, small: o.small || 9 };
-  const CARD = { flex: 1, height: o.height || 108, gap: o.gap || 2, padding: o.padding || [7, 9, 7, 9], borderRadius: 16 };
-  const t9 = (txt, c, w) => T(txt, F.small, c || C.dim, w || 'medium', { minScale: 1 });
-  const color = colorOf(i);
-  const st = status(s);
-  const right = st.color !== C.ok && s.traffic ? t9(st.label, st.color, 'semibold') : t9(s.nodeCount > 0 ? `${s.nodeCount} 节点` : '-- 节点');
-  const head = {
-    type: 'stack', direction: 'row', alignItems: 'center', gap: 4,
-    children: [dot(st.color === C.ok ? color : st.color), T(s.name, F.name, C.text, 'semibold', { minScale: 1 }), { type: 'spacer' }, right],
-  };
-  if (!s.traffic) return glass([head, { type: 'spacer' }, T('读取失败', 13, C.dim, 'semibold', { minScale: 1 }), t9(s.error || '稍后自动重试'), { type: 'spacer' }], CARD);
-  const t = s.traffic;
-  const p = pctLeft(t);
-  const daily = dailyBudget(s);
-  const e = daysUntil(t.expireAt);
-  const r = nextReset(s.resetDay);
-  const b = splitBytes(remainKnown(t) ? t.remaining : t.used);
-  const fc = forecast(s);
-  return glass([
-    head,
-    {
-      type: 'stack', direction: 'row', alignItems: 'end', gap: 4,
-      children: [
-        {
-          type: 'stack', direction: 'column', alignItems: 'start', gap: 0,
-          children: [
-            { type: 'stack', direction: 'row', alignItems: 'end', gap: 2, children: [T(b.n, F.big, C.text, 'bold', { minScale: 1 }), T(b.u, F.small, C.dim, 'semibold', { minScale: 1 })] },
-            T(remainKnown(t) ? `已用 ${fmtBytes(t.used)} / ${totalLabel(t)}` : `已用 ${fmtBytes(t.used)} · 总量 ∞`, F.small, C.dim, 'medium', { minScale: 0.7 }),
-          ],
-        },
-        { type: 'spacer' },
-        {
-          type: 'stack', direction: 'column', alignItems: 'center', gap: -4,
-          children: [
-            { type: 'image', src: gaugeSvg(ringPct(t), color, 64), width: 40, height: 23 },
-            T(pctLabel(t), F.small, color, 'bold', { minScale: 1 }),
-          ],
-        },
-      ],
-    },
-    {
-      type: 'stack', direction: 'row', alignItems: 'end', gap: 5,
-      children: [
-        { type: 'image', src: sparkSvg(s.hist || [null, null, null, null, null, null, s.today], color, 70, 14), width: 52, height: 12 },
-        t9(`今日 ${s.today == null ? '--' : fmtBytes(s.today)}`, C.text, 'semibold'),
-      ],
-    },
-    t9(`日均可用 ${daily == null ? '--' : fmtBytes(daily)}`),
-    t9(fc.text, fc.color, 'semibold'),
-    t9(`${e == null ? '长期有效' : `到期 ${Math.max(0, e)} 天`} · ${r ? (r.days === 0 ? '今日重置' : `重置 ${r.days} 天`) : '永久'}`),
-  ], CARD);
-}
-
-// 紧凑卡（三订阅中号）：窄列，信息精简
-function compactCard(s, i) {
-  const color = colorOf(i);
-  const st = status(s);
-  const t8 = (txt, c, w) => T(txt, 8.5, c || C.dim, w || 'medium', { minScale: 0.8 });
-  const CARD = { flex: 1, height: 108, gap: 2, padding: [7, 8, 7, 8], borderRadius: 16 };
-  const head = {
-    type: 'stack', direction: 'row', alignItems: 'center', gap: 3,
-    children: [dot(st.color === C.ok ? color : st.color), T(s.name, 10, C.text, 'semibold', { minScale: 0.8 })],
-  };
-  if (!s.traffic) return glass([head, { type: 'spacer' }, T('读取失败', 12, C.dim, 'semibold'), t8(s.error || '稍后重试'), { type: 'spacer' }], CARD);
-  const t = s.traffic;
-  const p = pctLeft(t);
-  const b = splitBytes(remainKnown(t) ? t.remaining : t.used);
-  const fc = forecast(s);
-  const e = daysUntil(t.expireAt);
-  const r = nextReset(s.resetDay);
-  return glass([
-    head,
-    {
-      type: 'stack', direction: 'row', alignItems: 'end', gap: 2,
-      children: [
-        T(b.n, 17, C.text, 'bold', { minScale: 0.7 }), T(b.u, 8.5, C.dim, 'semibold', { minScale: 1 }),
-        { type: 'spacer' },
-        T(pctLabel(t), 9, color, 'bold', { minScale: 1 }),
-      ],
-    },
-    { type: 'image', src: barSvg(ringPct(t), color, 90, 4), width: 84, height: 4 },
-    {
-      type: 'stack', direction: 'row', alignItems: 'end', gap: 3,
-      children: [
-        { type: 'image', src: sparkSvg(s.hist || [null, null, null, null, null, null, s.today], color, 70, 14), width: 30, height: 10 },
-        t8(`今日 ${s.today == null ? '--' : fmtBytes(s.today)}`, C.text, 'semibold'),
-      ],
-    },
-    t8(fc.text, fc.color, 'semibold'),
-    t8(`${e == null ? '长期' : `到期${Math.max(0, e)}天`}${r ? (r.days === 0 ? '·今日重置' : `·重置${r.days}天`) : ''}`),
-  ], CARD);
-}
-
-function multiMedium(ctx, list) {
-  const n = list.length;
-  if (n === 2) {
-    return {
-      type: 'widget', padding: [9, 11, 9, 11], gap: 5, backgroundGradient: bg(), refreshAfter: refreshAt(ctx),
-      children: [header(list, titleOf(ctx, list)), { type: 'stack', direction: 'row', gap: 7, flex: 1, children: list.map((s, i) => detailCard(s, i)) }],
-    };
-  }
-  if (n === 3) {
-    return {
-      type: 'widget', padding: [9, 11, 9, 11], gap: 5, backgroundGradient: bg(), refreshAfter: refreshAt(ctx),
-      children: [header(list, titleOf(ctx, list)), { type: 'stack', direction: 'row', gap: 6, flex: 1, children: list.map((s, i) => compactCard(s, i)) }],
-    };
-  }
-  if (n >= 4) {
-    const shown = list.slice(0, 4);
-    return {
-      type: 'widget', padding: 14, gap: 8, backgroundGradient: bg(), refreshAfter: refreshAt(ctx),
-      children: [
-        header(list, titleOf(ctx, list)),
-        {
-          type: 'stack', direction: 'row', alignItems: 'center', gap: 12, flex: 1,
-          children: [
-            { type: 'image', src: ringsSvg(shown.map((s, i) => ({ pct: ringPct(s.traffic), color: colorOf(i) })), 120, 12, 3), width: 80, height: 80 },
-            glass(shown.map((s, i) => subRow(s, i, 190, { valueSize: 12, barH: 3 })), { flex: 1, gap: 5, padding: [8, 12, 8, 12] }),
-          ],
-        },
-      ],
-    };
-  }
-}
-
-function weekCard(shown, height) {
-  const now = new Date();
-  const wk = ['日', '一', '二', '三', '四', '五', '六'];
-  const labels = [];
-  for (let i = 6; i >= 0; i--) labels.push(i === 0 ? '今' : wk[new Date(now.getTime() - i * 86400000).getDay()]);
-  const legend = shown.map((s, i) => ({ type: 'stack', direction: 'row', alignItems: 'center', gap: 3, children: [dot(colorOf(i)), T(s.name, 9, C.dim, 'medium', { minScale: 1 })] }));
-  const week = shown.reduce((a, s) => a + (s.hist || []).reduce((x, v) => x + (v || 0), 0), 0);
-  return glass([
-    {
-      type: 'stack', direction: 'row', alignItems: 'center', gap: 6,
-      children: [T('近 7 天用量', 11, C.text, 'semibold', { minScale: 1 }), T(`共 ${fmtBytes(week)}`, 10, C.accent, 'semibold', { minScale: 1 }), { type: 'spacer' }, ...legend],
-    },
-    { type: 'spacer' },
-    { type: 'image', src: weekSvg(shown, 300, 76), width: 296, height: 70 },
-    { type: 'stack', direction: 'row', gap: 0, children: labels.map((l, i) => T(l, 9, i === 6 ? C.text : C.dim, i === 6 ? 'semibold' : 'medium', { flex: 1, textAlign: 'center', minScale: 1 })) },
-  ], { height, gap: 4, padding: [9, 11, 9, 11], borderRadius: 16 });
-}
-
-// 大号：两列详情卡网格；3 个订阅时第 4 格放合计卡，4 个时顶部一行合计
-function sumCardHasRemain(list) {
-  return list.some(s => s.traffic && !s.traffic.unlimited && Number.isFinite(s.traffic.remaining));
-}
-
-function sumCard(shown, sumRemain, sumToday, o) {
-  const nodes = shown.reduce((a, s) => a + (s.nodeCount || 0), 0);
-  return glass([
-    { type: 'stack', direction: 'row', alignItems: 'center', gap: 4, children: [icon('sum', C.accent, 11), T(`${shown.length} 个订阅合计`, 12, C.text, 'semibold', { minScale: 1 })] },
-    {
-      type: 'stack', direction: 'row', alignItems: 'center', gap: 8,
-      children: [
-        { type: 'image', src: ringsSvg(shown.map((s, i) => ({ pct: ringPct(s.traffic), color: colorOf(i) })), 120, 12, 3), width: 56, height: 56 },
-        {
-          type: 'stack', direction: 'column', alignItems: 'start', gap: 1,
-          children: [T('合计剩余', 10, C.dim, 'medium', { minScale: 1 }), bigRemain(sumCardHasRemain(shown) ? { remaining: sumRemain } : {}, 22)],
-        },
-      ],
-    },
-    T(`今日已用 ${fmtBytes(sumToday)}`, 10, C.accent, 'semibold', { minScale: 1 }),
-    T(nodes ? `共 ${nodes} 节点` : ' ', 10, C.dim, 'medium', { minScale: 1 }),
-  ], { flex: 1, height: o.height, gap: 5, padding: o.padding, borderRadius: 16 });
-}
-
-function multiLarge(ctx, list) {
-  const shown = list.slice(0, 4);
-  const withT = shown.filter(s => s.traffic && !s.traffic.unlimited && Number.isFinite(s.traffic.remaining));
-  const sumRemain = withT.reduce((a, s) => a + s.traffic.remaining, 0);
-  const sumToday = shown.reduce((a, s) => a + (s.today || 0), 0);
-  const odd = shown.length % 2 === 1;
-  const two = shown.length === 2;
-  const O = { height: odd ? 146 : (two ? 140 : 128), gap: odd || two ? 4 : 3, padding: [9, 11, 9, 11], name: 12, big: 22, small: 10 };
-  const cells = shown.map((s, i) => detailCard(s, i, O));
-  if (odd) cells.push(sumCard(shown, sumRemain, sumToday, O));
-  const rows = [];
-  // 行高固定，避免 Egern 把整行撑高后卡片上下居中留白
-  for (let k = 0; k < cells.length; k += 2) rows.push({ type: 'stack', direction: 'row', alignItems: 'start', gap: 8, height: O.height, children: cells.slice(k, k + 2) });
-  if (two) rows.push(weekCard(shown, 132));
-  const top = odd ? [] : [{
-    type: 'stack', direction: 'row', alignItems: 'end', gap: 6,
-    children: [
-      T(`${shown.length} 个订阅 合计剩余`, 11, C.dim, 'medium'),
-      bigRemain(withT.length ? { remaining: sumRemain } : {}, 20),
-      { type: 'spacer' },
-      T(`今日已用 ${fmtBytes(sumToday)}`, 11, C.accent, 'semibold'),
-    ],
-  }];
-  return {
-    type: 'widget', padding: [12, 14, 12, 14], gap: 8, backgroundGradient: bg(), refreshAfter: refreshAt(ctx),
-    children: [header(list, titleOf(ctx, list)), ...top, ...rows, { type: 'spacer' }],
   };
 }
 
 /* ---------- 锁屏 ---------- */
 
-function lockWidget(list, family) {
-  const ok = list.filter(s => s.traffic);
-  if (!ok.length) return { type: 'widget', children: [{ type: 'text', text: list.length ? '订阅流量：读取失败' : '订阅流量：待配置', font: { size: 12, weight: 'semibold' } }] };
+function renderLock(cfg, state, latency, family) {
+  const t = state.traffic;
+  const ms = latency.ok ? fmtMs(latency.best) : '--';
+  const remain = t ? fmtBytes(remainKnown(t) ? t.remaining : t.used) : '--';
+  const tone = latency.ok ? latencyTone(latency.best) : C.fail;
+
   if (family === 'accessoryInline') {
-    return { type: 'widget', children: [{ type: 'text', text: ok.map(s => `${s.name} ${fmtBytes(remainKnown(s.traffic) ? s.traffic.remaining : s.traffic.used)}`).join(' · '), maxLines: 1, minScale: 0.6 }] };
-  }
-  if (family === 'accessoryCircular') {
-    const s = ok[0];
-    const p = pctLeft(s.traffic);
     return {
-      type: 'widget', padding: 8, backgroundImage: ringsSvg([{ pct: ringPct(s.traffic), color: 'white' }], 60, 6, 0),
+      type: 'widget',
+      children: [{ type: 'text', text: `${cfg.name} ${remain} · ${ms}`, maxLines: 1, minScale: 0.6 }],
+    };
+  }
+
+  if (family === 'accessoryCircular') {
+    return {
+      type: 'widget',
+      padding: 6,
+      backgroundImage: ringSvg(ringPct(t), 'white', 60, 6),
       children: [
         { type: 'spacer' },
-        { type: 'text', text: p == null ? '∞' : `${Math.round(p * 100)}%`, font: { size: 14, weight: 'bold' }, textAlign: 'center' },
-        { type: 'text', text: splitBytes(remainKnown(s.traffic) ? s.traffic.remaining : s.traffic.used).n, font: { size: 9 }, textAlign: 'center', opacity: 0.7, maxLines: 1, minScale: 0.5 },
+        { type: 'text', text: pctLabel(t), font: { size: 13, weight: 'bold' }, textAlign: 'center' },
+        {
+          type: 'text',
+          text: ms,
+          font: { size: 8.5, weight: 'semibold' },
+          textAlign: 'center',
+          opacity: 0.75,
+          maxLines: 1,
+          minScale: 0.5,
+        },
         { type: 'spacer' },
       ],
     };
   }
+
   return {
-    type: 'widget', padding: [2, 4, 2, 4], gap: 2,
-    children: ok.slice(0, 3).map(s => ({
-      type: 'stack', direction: 'row', alignItems: 'center', gap: 4,
-      children: [
-        { type: 'image', src: 'sf-symbol:chart.pie.fill', width: 10, height: 10 },
-        { type: 'text', text: `${s.name} ${fmtBytes(remainKnown(s.traffic) ? s.traffic.remaining : s.traffic.used)}`, font: { size: 'caption1', weight: 'semibold' }, maxLines: 1, minScale: 0.6 },
-        { type: 'spacer' },
-        { type: 'text', text: (() => { const e = daysUntil(s.traffic.expireAt); return e == null ? '' : `${Math.max(0, e)}天`; })(), font: { size: 'caption2' }, opacity: 0.7 },
-      ],
-    })),
+    type: 'widget',
+    padding: [2, 4, 2, 4],
+    gap: 2,
+    children: [
+      {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 4,
+        children: [icon('chart.pie.fill', C.accent, 9), T(cfg.name, 11, C.text, 'semibold', { flex: 1 }), T(remain, 11, C.text, 'bold')],
+      },
+      {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 4,
+        children: [
+          icon('speedometer', tone, 9),
+          T(ms, 10.5, tone, 'semibold'),
+          { type: 'spacer' },
+          T(pctLabel(t), 9.5, C.dim, 'medium'),
+        ],
+      },
+    ],
   };
 }
 
+/* ---------------------------------------------------------------------------
+ * 入口
+ * ------------------------------------------------------------------------- */
+
 export default async function (ctx) {
-  const list = await loadAll(ctx);
+  const cfg = readConfig(ctx);
   const family = ctx.widgetFamily || 'systemMedium';
-  if (family.startsWith('accessory')) return lockWidget(list, family);
-  if (!list.length) return emptyWidget(ctx, '等待订阅地址', '在 Env 里填 SUB1_URL、SUB2_URL……最多 4 个，也可以在 SUBSCRIPTION_URL 里用 | 分隔多个地址');
-  if (list.length === 1) {
-    const s = list[0];
-    if (!s.traffic) return emptyWidget(ctx, s.nodeCount > 0 ? `${s.nodeCount} 个可用节点` : '无法读取流量', s.error || '订阅未提供流量信息');
-    if (family === 'systemSmall') return singleSmall(ctx, s);
-    if (family === 'systemLarge' || family === 'systemExtraLarge') return singleLarge(ctx, s);
-    return singleMedium(ctx, s);
+
+  if (!cfg.url) {
+    return emptyWidget(cfg, '等待订阅地址', '在模块参数里填 SUB_URL，仅支持单个订阅', family);
   }
-  if (family === 'systemSmall') return multiSmall(ctx, list);
-  if (family === 'systemLarge' || family === 'systemExtraLarge') return multiLarge(ctx, list);
-  return multiMedium(ctx, list);
+
+  const state = await loadSubscription(ctx, cfg);
+  state.resetDay = cfg.resetDay;
+
+  const { mode, label, targets } = buildTargets(cfg, state);
+  const latency = await measureTargets(ctx, cfg, targets);
+  latency.mode = mode;
+  latency.label = label;
+
+  if (family.startsWith('accessory')) return renderLock(cfg, state, latency, family);
+  if (!state.traffic) {
+    return emptyWidget(
+      cfg,
+      state.mode === 'error' ? '无法读取订阅' : '订阅未提供流量信息',
+      state.error || (state.nodeCount > 0 ? `${state.nodeCount} 个节点` : ''),
+      family
+    );
+  }
+  if (family === 'systemSmall') return renderSmall(cfg, state, latency);
+  if (family === 'systemLarge' || family === 'systemExtraLarge') return renderLarge(cfg, state, latency);
+  return renderMedium(cfg, state, latency);
 }

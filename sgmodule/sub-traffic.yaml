@@ -1,107 +1,67 @@
 name: "订阅流量"
-description: "最多显示 4 个机场 / 代理订阅的剩余流量、今日已用、近 7 天用量柱状图、用完预测与到期 / 重置倒计时（iOS 液态玻璃风格，支持主屏小 / 中 / 大与锁屏三种尺寸）"
+description: "单订阅流量与延迟监控：展示剩余流量、已用 / 总量、今日已用、近 7 天用量、用完预测、到期 / 重置倒计时，以及该订阅节点的实际 HTTP 连通性延迟（iOS 液态玻璃风格，支持主屏小 / 中 / 大与锁屏三种尺寸）"
+author: "Likhixang"
+homepage: "https://github.com/Likhixang/Egerny"
+icon: "chart.pie.fill"
 
 env_schema:
-  SUB1_URL:
-    name: 订阅1 链接
-    description: 第 1 个订阅地址（必填）
+  SUB_URL:
+    name: 订阅链接
+    description: 机场 / 代理订阅地址（必填，仅支持单个订阅）
     default_value: ""
-  SUB1_NAME:
-    name: 订阅1 名称
-    description: 显示在组件上的名称
+  SUB_NAME:
+    name: 订阅名称
+    description: 显示在小组件上的名称，留空默认「订阅流量」
     default_value: ""
-  SUB1_TOTAL_GB:
-    name: 订阅1 套餐总量
-    description: 单位 GB；留空用订阅返回的总量，都没有则显示 ∞
+  TOTAL_GB:
+    name: 套餐总量（GB）
+    description: 可选；填了优先使用，留空读取订阅返回的 total，都没有显示 ∞
     default_value: ""
-  SUB1_RESET_DAY:
-    name: 订阅1 流量重置日
-    description: 留空 = 永久；填 1~31 表示每月该日 0 点（UTC+8）重置
+  RESET_DAY:
+    name: 流量重置日
+    description: 留空 = 永久不重置；填 1~31 表示每月该日 0 点（UTC+8）重置
     default_value: ""
-  SUB2_URL:
-    name: 订阅2 链接
-    description: 第 2 个订阅地址（可选）
+  LATENCY_METHOD:
+    name: 测速方式
+    description: Egern 脚本 API 只提供 HTTP 请求，因此仅支持 connect（HTTP 连通性）；tcp / icmp 需要内核级能力，脚本层无法实现
+    options:
+      - "connect"
+    default_value: "connect"
+  LATENCY_TEST_URL:
+    name: 延迟测试 URL
+    description: HTTP 连通性测速目标地址，默认 https://www.google.com/generate_204
+    default_value: "https://www.google.com/generate_204"
+  POLICY_NAME:
+    name: 测速策略名（可选）
+    description: Egern 策略组或节点名；填了直接测该策略，留空则从订阅节点自动测速
     default_value: ""
-  SUB2_NAME:
-    name: 订阅2 名称
-    description: 显示在组件上的名称
-    default_value: ""
-  SUB2_TOTAL_GB:
-    name: 订阅2 套餐总量
-    description: 单位 GB；留空用订阅返回的总量，都没有则显示 ∞
-    default_value: ""
-  SUB2_RESET_DAY:
-    name: 订阅2 流量重置日
-    description: 留空 = 永久；填 1~31 表示每月该日 0 点（UTC+8）重置
-    default_value: ""
-  SUB3_URL:
-    name: 订阅3 链接
-    description: 第 3 个订阅地址（可选）
-    default_value: ""
-  SUB3_NAME:
-    name: 订阅3 名称
-    description: 显示在组件上的名称
-    default_value: ""
-  SUB3_TOTAL_GB:
-    name: 订阅3 套餐总量
-    description: 单位 GB；留空用订阅返回的总量，都没有则显示 ∞
-    default_value: ""
-  SUB3_RESET_DAY:
-    name: 订阅3 流量重置日
-    description: 留空 = 永久；填 1~31 表示每月该日 0 点（UTC+8）重置
-    default_value: ""
-  SUB4_URL:
-    name: 订阅4 链接
-    description: 第 4 个订阅地址（可选）
-    default_value: ""
-  SUB4_NAME:
-    name: 订阅4 名称
-    description: 显示在组件上的名称
-    default_value: ""
-  SUB4_TOTAL_GB:
-    name: 订阅4 套餐总量
-    description: 单位 GB；留空用订阅返回的总量，都没有则显示 ∞
-    default_value: ""
-  SUB4_RESET_DAY:
-    name: 订阅4 流量重置日
-    description: 留空 = 永久；填 1~31 表示每月该日 0 点（UTC+8）重置
-    default_value: ""
-  WIDGET_TITLE:
-    name: 组件标题
-    description: 多个订阅时显示的标题，默认「订阅流量」
-    default_value: ""
+  LATENCY_SAMPLE_COUNT:
+    name: 节点测速抽样数
+    description: 从订阅解析节点测速时的最大测试节点数（1~12），默认 6
+    default_value: "6"
   REFRESH_HOURS:
     name: 刷新间隔（小时）
     description: 范围 0.5 ~ 24，留空默认 2
     default_value: "2"
   SUBSCRIPTION_USER_AGENT:
     name: 自定义 User-Agent
-    description: 可选，留空自动尝试 clash.meta / Surge 等常见标识
+    description: 可选；留空自动尝试 Surge / Clash / v2rayN 等常见客户端标识
     default_value: ""
 
 scriptings:
   - generic:
       name: "sub-traffic"
       script_url: "https://raw.githubusercontent.com/Likhixang/Egerny/main/js/sub-traffic.js"
-      timeout: 45
+      timeout: 30
       env:
-        SUB1_URL: ""
-        SUB1_NAME: ""
-        SUB1_TOTAL_GB: ""
-        SUB1_RESET_DAY: ""
-        SUB2_URL: ""
-        SUB2_NAME: ""
-        SUB2_TOTAL_GB: ""
-        SUB2_RESET_DAY: ""
-        SUB3_URL: ""
-        SUB3_NAME: ""
-        SUB3_TOTAL_GB: ""
-        SUB3_RESET_DAY: ""
-        SUB4_URL: ""
-        SUB4_NAME: ""
-        SUB4_TOTAL_GB: ""
-        SUB4_RESET_DAY: ""
-        WIDGET_TITLE: ""
+        SUB_URL: ""
+        SUB_NAME: ""
+        TOTAL_GB: ""
+        RESET_DAY: ""
+        LATENCY_METHOD: "connect"
+        LATENCY_TEST_URL: "https://www.google.com/generate_204"
+        POLICY_NAME: ""
+        LATENCY_SAMPLE_COUNT: "6"
         REFRESH_HOURS: "2"
         SUBSCRIPTION_USER_AGENT: ""
 
