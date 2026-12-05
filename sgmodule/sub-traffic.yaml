@@ -1,6 +1,6 @@
 name: "订阅流量"
 manual: "https://raw.githubusercontent.com/Likhixang/Egerny/main/markdown/sub-traffic.md"
-description: "单个订阅的剩余流量与各地区线路的 HTTP 延迟，适配主屏四种尺寸和锁屏三种尺寸。"
+description: "读取单个订阅，展示套餐已用、剩余与总量，适配主屏四种尺寸和锁屏三种尺寸。"
 author: "Likhixang"
 homepage: "https://github.com/Likhixang/Egerny"
 icon: "chart.pie.fill"
@@ -20,30 +20,8 @@ env_schema:
     default_value: ""
   RESET_DAY:
     name: 流量重置日
-    description: 留空 = 永久不重置；填 1~31 表示每月该日 0 点（UTC+8）重置
+    description: 留空不显示重置倒计时；填 1~31 表示每月该日 0 点（UTC+8）重置
     default_value: ""
-  LATENCY_METHOD:
-    name: 测速方式
-    description: Egern 脚本 API 只提供 HTTP 请求，因此仅支持 connect（HTTP 连通性）；tcp / icmp 需要内核级能力，脚本层无法实现
-    options:
-      - "connect"
-    default_value: "connect"
-  LATENCY_TEST_URL:
-    name: 延迟测试 URL
-    description: HTTP 连通性测速目标地址，默认 https://www.google.com/generate_204
-    default_value: "https://www.google.com/generate_204"
-  REGION_POLICIES:
-    name: 地区与策略对应表（可选）
-    description: '填写 JSON，例如 {"香港":"HK 自动","日本":"JP 自动"}；值必须与 Egern 中的策略名一致。留空自动从订阅节点名称识别地区。'
-    default_value: ""
-  POLICY_NAME:
-    name: 测速策略名（可选）
-    description: 兼容旧配置；仅测名称中可识别地区的策略。通用策略名改为从订阅识别，不作为地区测速。
-    default_value: ""
-  LATENCY_SAMPLE_COUNT:
-    name: 最多测速地区数
-    description: 每地区测一条代表线路，1~12，默认 6；不测当前尺寸放不下的地区。
-    default_value: "6"
   REFRESH_HOURS:
     name: 刷新间隔（小时）
     description: 范围 0.5 ~ 24，留空默认 2
@@ -56,18 +34,13 @@ env_schema:
 scriptings:
   - generic:
       name: "sub-traffic"
-      script_url: "https://raw.githubusercontent.com/Likhixang/Egerny/1d53d8b617700487af56b86065d23de833639620/js/sub-traffic.js"
+      script_url: "https://raw.githubusercontent.com/Likhixang/Egerny/339462351d143d221b4ec35a6225e17e88e48fe9/js/sub-traffic.js"
       timeout: 30
       env:
         SUB_URL: ""
         SUB_NAME: ""
         TOTAL_GB: ""
         RESET_DAY: ""
-        LATENCY_METHOD: "connect"
-        LATENCY_TEST_URL: "https://www.google.com/generate_204"
-        REGION_POLICIES: ""
-        POLICY_NAME: ""
-        LATENCY_SAMPLE_COUNT: "6"
         REFRESH_HOURS: "2"
         SUBSCRIPTION_USER_AGENT: ""
 
