@@ -83,10 +83,114 @@ function recordDay(records, day, traffic) {
   records[day] = { source, last:value, amount: delta === null ? null : (prev.amount || 0) + Math.max(0,delta) };
 }
 
+function decode64(value) {
+  const s = value.replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(s) || (s.includes('=') && s.length % 4)) return '';
+  const data = s.replace(/=+$/, '');
+  if (data.length % 4 === 1) return '';
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let bits = 0, acc = 0, encoded = '';
+  for (const c of data) {
+    acc = (acc << 6) | alphabet.indexOf(c);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      encoded += '%' + ((acc >> bits) & 255).toString(16).padStart(2, '0');
+    }
+  }
+  try { return decodeURIComponent(encoded); } catch { return ''; }
+}
+
+const regionLabels = {
+  HK: '香港', TW: '台湾', JP: '日本', SG: '新加坡', US: '美国', KR: '韩国', GB: '英国',
+  DE: '德国', FR: '法国', AU: '澳大利亚', CA: '加拿大', MO: '澳门', CN: '中国', MY: '马来西亚',
+  TH: '泰国', VN: '越南', IN: '印度', ID: '印度尼西亚', NL: '荷兰',
+};
+const regionAliases = [
+  ['HK', '香港', 'Hong Kong|HongKong|HKG'], ['TW', '台[灣湾北中南]|臺[灣北中南]|高雄', 'Taiwan|Taipei|TPE'],
+  ['JP', '日本|东京|東京|大阪', 'Japan|Tokyo|Osaka|NRT|KIX'], ['SG', '新加坡|狮城|獅城', 'Singapore|SIN'],
+  ['US', '美[国國]|洛杉矶|洛杉磯|纽约|紐約|西雅图|西雅圖|旧金山|舊金山', 'USA|United States|Los Angeles|New York|Seattle|San Francisco|LAX|SFO'],
+  ['KR', '韩[国國]|韓國|首尔|首爾', 'Korea|Seoul|ICN'], ['GB', '英[国國]|伦敦|倫敦', 'UK|United Kingdom|London|LHR'],
+  ['DE', '德[国國]|法兰克福|法蘭克福', 'Germany|Frankfurt|FRA'], ['FR', '法[国國]|巴黎', 'France|Paris|CDG'],
+  ['AU', '澳大利亚|澳大利亞|澳洲|悉尼|雪梨', 'Australia|Sydney|SYD'], ['CA', '加拿大|多伦多|多倫多', 'Canada|Toronto|Vancouver'],
+  ['MO', '澳[门門]', 'Macau|Macao'], ['CN', '中[国國]|大陆|大陸|北京|上海', 'China|Beijing|Shanghai'],
+  ['MY', '马来西亚|馬來西亞|吉隆坡', 'Malaysia|Kuala Lumpur'], ['TH', '泰[国國]|曼谷', 'Thailand|Bangkok'],
+  ['VN', '越南|河内|河內', 'Vietnam|Hanoi'], ['IN', '印度(?!尼)|孟买|孟買', 'India|Mumbai'],
+  ['ID', '印尼|印度尼西[亚亞]|雅加达|雅加達', 'Indonesia|Jakarta'], ['NL', '荷兰|荷蘭|阿姆斯特丹', 'Netherlands|Amsterdam'],
+].map(([code, chinese, english]) => [code, new RegExp(`${chinese}|(?:^|[^a-z])(?:${code}|${english})(?![a-z])`, 'i')]);
+
+function identifyRegion(name) {
+  if (!name) return null;
+  const flag = name.match(/[\u{1F1E6}-\u{1F1FF}]{2}/u);
+  if (flag) return [...flag[0]].map(c => String.fromCharCode(65 + c.codePointAt(0) - 0x1F1E6)).join('');
+  return regionAliases.find(([, re]) => re.test(name))?.[0] || null;
+}
+
+// 只取节点列表里的显示名称；不解析地址/凭据，也不把名称写入缓存。
+function nodeInventory(raw) {
+  let body = String(raw || '').trim();
+  if (!body || body.length > 4*1024*1024) return null;
+  if (/^[\w+/=\s-]+$/.test(body)) body = decode64(body).trim();
+  const counts = new Map(); let total = 0;
+  const add = name => {
+    if (/(?:剩[余餘]流量|套餐到期|到期时间|过期时间|官网地址|流量重置|剩余天数)/i.test(name)) return;
+    const code = identifyRegion(name);
+    const label = regionLabels[code] || code || '未识别';
+    counts.set(label,(counts.get(label)||0)+1); total++;
+  };
+  const scalar = s => {
+    s = s.trim();
+    if (s.startsWith('"')) { try { return JSON.parse(s.match(/^"(?:\\.|[^"\\])*"/)[0]); } catch { return ''; } }
+    if (s.startsWith("'")) return (s.match(/^'((?:''|[^'])*)'/)?.[1] || '').replace(/''/g,"'");
+    return s.replace(/\s+#.*$/,'').trim();
+  };
+  const yaml = /^proxies:[ \t]*(?:#.*)?\r?$/m.exec(body);
+  if (yaml) {
+    const lines = body.slice(yaml.index+yaml[0].length).split(/\r?\n/);
+    let indent=null, entry=null, fieldIndent=null;
+    for (const line of lines) {
+      if (/^\s*(?:#|$)/.test(line)) continue;
+      if (/^[^\s-]/.test(line)) break;
+      const item=/^( *)- +(.*)$/.exec(line);
+      if (item && (indent===null || item[1].length===indent)) {
+        if (entry!==null) add(entry);
+        indent=item[1].length; fieldIndent=null; entry='';
+        const v=item[2];
+        if (v.startsWith('{')) {
+          const m=v.match(/(?:^\{\s*|,\s*)['"]?name['"]?\s*:\s*("(?:\\.|[^"\\])*"|'(?:''|[^'])*'|[^,}]+)/);
+          if (m) entry=scalar(m[1]);
+        } else if (/^name:\s*/.test(v)) entry=scalar(v.slice(5));
+        else if (!/^\w+:\s*$/.test(v)) fieldIndent=indent+2;
+      } else if (entry!==null) {
+        const depth=line.search(/\S/); if (fieldIndent===null) fieldIndent=depth;
+        if (depth===fieldIndent && /^name:\s*/.test(line.trimStart())) entry=scalar(line.trimStart().slice(5));
+      }
+    }
+    if (entry!==null) add(entry);
+  } else {
+    const sectioned=/^\[Proxy\]\s*$/im.test(body); let active=!sectioned;
+    for (const line of body.split(/\r?\n/)) {
+      const s=line.trim(); if (/^\[.+\]$/.test(s)) { active=/^\[Proxy\]$/i.test(s); continue; }
+      if (!active || /^[#;]/.test(s)) continue;
+      const surge=/^([^=]+?)\s*=\s*(?:ss|ssr|vmess|vless|trojan|snell|tuic|hysteria2?|anytls|socks5(?:-tls)?|https?|wireguard)\s*,/i.exec(s);
+      if (surge) {add(surge[1].trim());continue;}
+      const uri=/^(ss|ssr|vmess|vless|trojan|hysteria2?|hy2|tuic|anytls|socks5?|wireguard|wg|snell|https?):\/\/([^#\s]+)(?:#(.*))?$/i.exec(s);
+      if (!uri || (/^https?$/i.test(uri[1]) && !/^[^/?]+@/.test(uri[2]))) continue;
+      let name='';
+      try { if (uri[3]) name=decodeURIComponent(uri[3]);
+        else if (/^vmess$/i.test(uri[1])) name=JSON.parse(decode64(uri[2])).ps || '';
+        else if (/^ssr$/i.test(uri[1])) name=decode64(decode64(uri[2]).match(/[?&]remarks=([^&]+)/)?.[1] || '');
+      } catch { /* 名称无法解码的条目仍计入未识别。 */ }
+      add(typeof name === 'string' ? name : '');
+    }
+  }
+  return total ? {total, rows:Array.from(counts,([region,count])=>({region,count})).sort((a,b)=>b.count-a.count)} : null;
+}
+
 async function fetchData(ctx,cfg) {
   const deadline = Date.now() + 12000;
   const agents = cfg.ua ? [cfg.ua] : ['Surge/5.9.0','clash.meta','v2rayN/6.45'];
-  let error = '无法连接订阅', missing = false;
+  let error = '无法连接订阅', missing = false, inventory = null;
   for (const ua of agents) {
     if (deadline <= Date.now()) break;
     try {
@@ -99,13 +203,15 @@ async function fetchData(ctx,cfg) {
       const h = r.headers || {};
       const raw = typeof h.get === 'function' ? h.get('subscription-userinfo') : h[Object.keys(h).find(k => k.toLowerCase() === 'subscription-userinfo')];
       const traffic = parseUserInfo(raw);
-      if (traffic) return {traffic}; // 从响应头拿到用量后不再读取正文。
-      const bodyInfo = parseBodyInfo(await r.text());
-      if (bodyInfo) return {traffic:bodyInfo};
+      let body = ''; try { body = await r.text(); } catch { /* 流量头独立于正文。 */ }
+      const current = nodeInventory(body);
+      inventory = current || inventory; // UA 协商是同一订阅，不叠加节点数。
+      const usage = traffic || parseBodyInfo(body);
+      if (usage) return {traffic:usage, inventory};
       missing = true;
     } catch { /* 限时尝试同一订阅的其他客户端格式。 */ }
   }
-  return {traffic:null, missing, error:missing ? '订阅未提供用量' : error};
+  return {traffic:null, inventory, missing, error:missing ? '订阅未提供用量' : error};
 }
 
 async function loadState(ctx,cfg) {
@@ -120,10 +226,12 @@ async function loadState(ctx,cfg) {
   const days = {}, previous = cache.days || {};
   for (let i=0; i<7; i++) if (previous[day-i]) days[day-i] = previous[day-i];
   if (result.traffic) recordDay(days,day,result.traffic);
-  // 只缓存用量，不缓存链接、请求头或订阅正文。
+  // 只缓存用量和聚合计数，不缓存节点名、地址、凭据或订阅正文。
   const updatedAt = result.traffic ? now : cache.updatedAt || 0;
-  if (result.traffic) saveJSON(ctx,key,{traffic:result.traffic,updatedAt,days});
-  return { traffic, updatedAt, today:days[day]?.amount ?? null,
+  const refreshed = !!result.traffic || result.missing;
+  const inventory = refreshed ? result.inventory : cache.inventory || null;
+  if (refreshed) saveJSON(ctx,key,{traffic:raw,updatedAt,days,inventory});
+  return { traffic, updatedAt, inventory, inventoryStale:!refreshed && !!inventory, today:days[day]?.amount ?? null,
     hist:Array.from({length:7},(_,i) => days[day-6+i]?.amount ?? null), error:result.traffic ? '' : result.error,
     mode:result.traffic ? 'live' : traffic ? 'stale' : result.missing ? 'missing' : 'error' };
 }
@@ -195,12 +303,34 @@ function renderWidget(cfg, state, family) {
   }
 
   const used = fmtBytes(t?.used), total = unlimited ? '不限量' : fmtBytes(t?.total);
+  const inv = state.inventory;
+  const inventoryTitle = inv ? `${state.inventoryStale ? '缓存 · ' : ''}${inv.total} 个节点` : '';
+  // 保留排名最高的地区，空间不足时合并尾部；各格之和始终等于总数。
+  function cells(limit) {
+    if (!inv) return [];
+    if (inv.rows.length <= limit) return inv.rows;
+    const rest = inv.rows.slice(limit-1);
+    return [...inv.rows.slice(0,limit-1),{region:'其余',count:rest.reduce((n,r)=>n+r.count,0)}];
+  }
+  const inventoryGrid = (limit,columns,compact=false) => {
+    const entries=cells(limit), lines=[];
+    for (let i=0;i<entries.length;i+=columns) {
+      const slots=entries.slice(i,i+columns).map(({region,count})=>row([
+        text(region,compact ? 10 : 12,'medium',ink,{flex:1}),text(count,compact ? 11 : 14,'bold',accent)
+      ],3,{flex:1}));
+      while(slots.length<columns) slots.push({type:'spacer',flex:1});
+      lines.push(row(slots,compact ? 8 : 15));
+    }
+    return col([row([text('节点分布',compact ? 10 : 12,'semibold',ink,{flex:1}),caption(inventoryTitle)]),...lines],compact ? 4 : 6,
+      {...panel,padding:compact ? 7 : 10});
+  };
   const summary = useUsed ? '总量未提供' : `已用 ${used} · 总量 ${total}`;
   if (family === 'accessoryInline') return root([text(prefix + (blocked ? issue : quotaLine), 12, 'semibold')], 0);
-  if (family === 'accessoryRectangular') return root([text(prefix + (blocked ? issue : quotaLine), 14, 'bold'), text(blocked ? detail : summary, 11)], 2, 2);
+  if (family === 'accessoryRectangular') return root([text(prefix + (blocked ? issue : quotaLine), 14, 'bold'), text(inv ? `${inventoryTitle} · ${inv.rows[0].region} ${inv.rows[0].count}` : blocked ? detail : summary, 11)], 2, 2);
 
   if (blocked) {
     const headline = col([text(issue, small ? 16 : xl ? 27 : 21, 'bold'), text(detail, small ? 11 : 13, 'regular', quiet, { maxLines: 2 })], 5);
+    if (inv) return root([header(), text(issue,small ? 12 : 15,'medium',quiet), inventoryGrid(small ? 2 : large ? 8 : xl ? 16 : 4,small ? 1 : xl ? 4 : 2,small || (!large && !xl))],small ? 9 : 12,4);
     if (small) return root([header(), space(), headline, space()], 11, 2);
     const guide = col([caption(setup ? '配置订阅' : '重新连接'), text(action, 13, 'medium', ink, { maxLines: 2 })], 5, { ...panel, padding: 12 });
     if (xl) return root([header(), space(), row([{ ...headline, flex: 1 }, { ...guide, flex: 1 }], 24), space()], 22);
@@ -215,10 +345,13 @@ function renderWidget(cfg, state, family) {
     const segments = [[pct,accent],[100-pct,inset]].filter(([n]) => n > 0);
     return [row(segments.map(([flex,tone]) => ({type:'stack',flex,height:4,borderRadius:2,backgroundColor:tone,children:[]})),0)];
   };
-  if (small) return root([header(),space(),hero(23),...meter(),caption(summary),space()], 11, 3);
+  if (small) return root([header(),hero(23),...meter(),caption(summary),space(),
+    ...(inv ? [caption(inventoryTitle),text(cells(2).map(r=>`${r.region} ${r.count}`).join(' · '),11,'semibold',accent)] : [])], 10, 2);
   if (!large && !xl) {
     const overview = col([hero(25),...meter()], 4, {flex:1});
     const details = col([caption(`已用 ${used}`),caption(`总量 ${total}`),caption(`今日观测 ${today}`)], 4, {flex:1,...panel,padding:8});
+    if (inv) return root([header(), row([col([hero(23),...meter(),caption(`已用 ${used}`),caption(`总量 ${total}`)],3,{flex:1}),
+      {...inventoryGrid(6,2,true),flex:1.2}],10),caption(`今日观测 ${today}`)],10,4);
     return root([header(),space(),row([overview,details],10),space()], 12, 3);
   }
 
@@ -239,6 +372,11 @@ function renderWidget(cfg, state, family) {
   const overview = col([hero(xl ? 34 : 28),...meter(),caption(pct !== null ? `剩余 ${pct}% · 总量 ${total}` : summary)],5);
   const details = col([row([field('已用',used),field('总量',total)],12),
     ...(known(t.upload) && known(t.download) ? [row([field('上传',fmtBytes(t.upload)),field('下载',fmtBytes(t.download))],12)] : [])],8,{...panel,padding:12});
+  if (xl && inv) return root([header(),row([
+    col([overview,details,history(),caption(period())],10,{flex:1}),
+    {...inventoryGrid(20,3),flex:1.45}],18,{alignItems:'start'})],16,12);
+  if (large && inv) return root([header(),row([{...overview,flex:1},col([caption(`上传 ${fmtBytes(t.upload)}`),caption(`下载 ${fmtBytes(t.download)}`),caption(`已用 ${used}`)],3,{flex:1})],14),
+    inventoryGrid(8,2),history(),caption(period())],12,5);
   if (xl) return root([header(),space(),row([{...overview,flex:1},{...details,flex:1}],22),history(),caption(period()),space()],18,9);
   return root([header(),space(),overview,details,history(),caption(period()),space()],13,5);
 }

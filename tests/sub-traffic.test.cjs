@@ -33,12 +33,12 @@ for (const [i,family] of families.entries()) test(`${family} 只读取订阅并�
   const w=await run(h.ctx);
   assert.equal(w.type,'widget'); assert.ok(Date.parse(w.refreshAfter)); assert.ok(pointHeight(w)<=limits[i]);
   assert.match(text(w),family==='accessoryCircular' ? /90%/ : /9 GB/);
-  assert.deepEqual(h.calls.map(c=>c.url),[sub]); assert.equal(h.reads(),0);
+  assert.deepEqual(h.calls.map(c=>c.url),[sub]); assert.equal(h.reads(),1);
   const stale=await run(harness(family,null,'',cache,404).ctx); assert.match(text(stale),/缓存/);
   const missing=harness(family,null,'trojan://private@node.invalid:443#HK');
   const empty=await run(missing.ctx); assert.match(text(empty),/无用量|未提供用量/);
   assert.ok(missing.calls.every(c=>c.url===sub));
-  assert.doesNotMatch(text(empty),/private|\.invalid|测[速试]|延迟|地区|0 B/);
+  assert.doesNotMatch(text(empty),/private|\.invalid|测[速试]|延迟|0 B/);
   assert.ok(pointHeight(empty)<=limits[i]);
   const setup=await run({env:{},widgetFamily:family}); assert.ok(pointHeight(setup)<=limits[i]);
   assert.doesNotMatch(JSON.stringify([...cache]),/private|\.invalid/);
@@ -50,6 +50,31 @@ test('总量缺失与明确不限量不同，正文剩余可独立显示',async(
   assert.match(text(await run(harness('systemSmall','upload=0;download=1;total=0').ctx)),/不限量/);
   const h=harness('systemSmall',null,'剩余流量：3 GB');assert.match(text(await run(h.ctx)),/3 GB/);assert.equal(h.calls.length,1);
 });
+test('节点分布：读取标签、忽略策略组及订阅提示、不合并同地区的不同节点',async()=>{
+  const {nodeInventory}=await load('\nexport {nodeInventory};');
+  const b64=s=>Buffer.from(s).toString('base64url');
+  const render=s=>Object.fromEntries(nodeInventory(s).rows.map(r=>[r.region,r.count]));
+  const uris=`ss://private#HK01\nvless://private#${encodeURIComponent('香港02')}\nvmess://${b64(JSON.stringify({ps:'東京'}))}\ntrojan://private#A01\nss://private#剩余流量：30GB`;
+  assert.deepEqual(render(uris),{香港:2,日本:1,未识别:1}); assert.deepEqual(render(b64(uris)),render(uris));
+  assert.deepEqual(render('[Proxy]\nJP = ss, host, 123\n[Proxy Group]\n香港 = select, JP'),{日本:1});
+  assert.deepEqual(render('proxies:\n  - {type: ss, name: "HK01"}\n  - type: vless\n    name: Tokyo\nproxy-groups:\n  - name: US'),{香港:1,日本:1});
+  assert.deepEqual(render('proxies:\n- trojan:\n    name: 香港\n- ss:\n    name: 日本'),{香港:1,日本:1});
+  assert.equal(nodeInventory('no readable list'),null);
+});
+test('完整分布：各尺寸高度、地区合计、存储脱敏和单订阅请求',async()=>{
+  const run=(await script).default;
+  const names='HK JP SG US KR GB DE FR AU CA MO CN MY TH VN IN ID NL 🇪🇬 🇦🇪 🇪🇸'.split(' ');
+  const body=names.map(n=>`trojan://private@node.invalid:443#${n}`).join('\n');
+  for (const [i,f] of families.entries()) {
+    const cache=new Map(),h=harness(f,header,body,cache),w=await run(h.ctx);
+    assert.ok(pointHeight(w)<=limits[i],`${f}: ${pointHeight(w)}`);
+    assert.deepEqual(h.calls.map(c=>c.url),[sub]);assert.equal(h.reads(),1);
+    if (f.startsWith('system')) {assert.match(text(w),/21 个节点/);assert.match(text(w),/其余/);assert.match(text(w),/香港/);}
+    const stored=JSON.parse([...cache.values()][0]); assert.equal(stored.inventory.total,21);
+    assert.equal(stored.inventory.rows.reduce((n,r)=>n+r.count,0),21);assert.doesNotMatch(JSON.stringify(stored),/private|\.invalid/);
+  }
+});
+
 test('套餐覆盖、文本回退、月底重置及配置默认值',async () => {
   const {parseUserInfo,parseBodyInfo,applyPlanTotal,nextReset,readConfig} = await load('\nexport {parseUserInfo,parseBodyInfo,applyPlanTotal,nextReset,readConfig};');
   assert.equal(parseUserInfo('upload=1'),null);
