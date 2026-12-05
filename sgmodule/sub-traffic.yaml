@@ -56,7 +56,7 @@ env_schema:
 scriptings:
   - generic:
       name: "sub-traffic"
-      script_url: "https://raw.githubusercontent.com/Likhixang/Egerny/main/js/sub-traffic.js?rev=regional-probe-2"
+      script_url: "https://raw.githubusercontent.com/Likhixang/Egerny/1d53d8b617700487af56b86065d23de833639620/js/sub-traffic.js"
       timeout: 30
       env:
         SUB_URL: ""
