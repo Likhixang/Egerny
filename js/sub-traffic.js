@@ -237,7 +237,7 @@ async function loadState(ctx,cfg) {
 }
 
 
-const GRAD_HUE = 220;
+const GRAD_HUE = 275; // 订阅流量 · 紫
 function gradHsl(h, s, l) {
   const hue = ((h % 360) + 360) % 360;
   const amp = (s / 100) * Math.min(l / 100, 1 - l / 100);

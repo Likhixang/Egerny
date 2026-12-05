@@ -852,7 +852,7 @@ const UI_USAGE_COLORS = {
 };
 // 统一渐变：四个组件共用同一套深度（浅色明度 97.6% → 93.6%，深色 14.5% → 6.8%），
 // 色相随当前时刻缓慢漂移，并按小时桶做确定性微调 —— 每次刷新都可能略有不同。
-const GRAD_HUE = 220;
+const GRAD_HUE = 38; // AI 用量 · 金
 
 function gradHsl(h, s, l) {
   const hue = ((h % 360) + 360) % 360;
