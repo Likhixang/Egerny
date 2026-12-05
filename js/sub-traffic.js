@@ -236,6 +236,38 @@ async function loadState(ctx,cfg) {
     mode:result.traffic ? 'live' : traffic ? 'stale' : result.missing ? 'missing' : 'error' };
 }
 
+
+const GRAD_HUE = 220;
+function gradHsl(h, s, l) {
+  const hue = ((h % 360) + 360) % 360;
+  const amp = (s / 100) * Math.min(l / 100, 1 - l / 100);
+  const channel = n => {
+    const k = (n + hue / 30) % 12;
+    const c = l / 100 - amp * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    return Math.round(Math.max(0, Math.min(1, c)) * 255).toString(16).padStart(2, '0');
+  };
+  return '#' + channel(0) + channel(8) + channel(4);
+}
+function softGradient() {
+  const now = new Date();
+  const hours = now.getHours() + now.getMinutes() / 60;
+  const slow = Math.sin((hours / 24) * Math.PI * 2) * 9;
+  const jitter = Math.abs((Math.sin(Math.floor(now.getTime() / 3600000) * 12.9898) * 43758.5453) % 1);
+  const hue = (GRAD_HUE + slow + (jitter - 0.5) * 6 + 360) % 360;
+  const lift = (jitter - 0.5) * 1.8;
+  const mix = (a, b, t) => a + (b - a) * t;
+  const stop = (dh, t) => ({
+    light: gradHsl(hue + dh, mix(56, 44, t), mix(97.6, 93.6, t) + lift * 0.5),
+    dark: gradHsl(hue + dh, mix(38, 30, t), mix(14.5, 6.8, t) + lift * 0.6),
+  });
+  return {
+    type: 'linear',
+    colors: [stop(0, 0), stop(16, 0.5), stop(-12, 1)],
+    stops: [0, 0.55, 1],
+    startPoint: { x: 0, y: 0 },
+    endPoint: { x: 1, y: 1 },
+  };
+}
 function renderWidget(cfg, state, family) {
   const small = family === 'systemSmall';
   const xl = family === 'systemExtraLarge';
@@ -251,13 +283,13 @@ function renderWidget(cfg, state, family) {
   const refreshAfter = new Date(Date.now() + cfg.refreshHours * 3600000).toISOString();
 
   const color = (light, dark) => ({ light, dark });
-  const paper = color('#F6F7F2', '#151B19');
-  const inset = color('#E5EEE7', '#20322C');
-  const ink = color('#192E28', '#E8F4ED');
-  const quiet = color('#50645B', '#B4C4BC');
-  const accent = color('#176952', '#85DABA');
-  const amber = color('#84520F', '#F2C681');
-  const rust = color('#994835', '#F5B19E');
+  const paper = color('#F6F7F2', '#151B19'); // legacy; root now uses gradient
+  const inset = color('rgba(255,255,255,0.65)', 'rgba(255,255,255,0.08)');
+  const ink = color('#151515', '#FFFFFF');
+  const quiet = color('#6E6E73', '#98989D');
+  const accent = color('#0F7A3C', '#52D085');
+  const amber = color('#925000', '#FFBC56');
+  const rust = color('#B81E1A', '#FF7066');
   const text = (value, size, weight = 'regular', tone = ink, options = {}) => ({
     type: 'text', text: String(value), font: { size, weight }, maxLines: 1, minScale: 0.8,
     ...(lock ? {} : { textColor: tone }), ...options,
@@ -265,8 +297,9 @@ function renderWidget(cfg, state, family) {
   const row = (children, gap = 4, options = {}) => ({ type: 'stack', direction: 'row', alignItems: 'center', gap, children, ...options });
   const col = (children, gap = 3, options = {}) => ({ type: 'stack', direction: 'column', alignItems: 'start', gap, children, ...options });
   const space = () => ({ type: 'spacer' });
-  const panel = { backgroundColor: inset, borderRadius: 12 };
-  const root = (children, padding, gap = 0) => ({ type: 'widget', refreshAfter, padding, gap, children, ...(lock ? {} : { backgroundColor: paper }) });
+  const cardBorder = color('rgba(0,0,0,0.07)', 'rgba(255,255,255,0.10)');
+  const panel = { backgroundColor: inset, borderRadius: 12, borderWidth: 0.5, borderColor: cardBorder };
+  const root = (children, padding, gap = 0) => ({ type: 'widget', refreshAfter, padding, gap, children, ...(lock ? {} : { backgroundGradient: softGradient() }) });
   const mark = (tone, w = 4, h = 4) => ({ type: 'stack', width: w, height: h, borderRadius: Math.min(w,h)/2, backgroundColor: tone, children: [] });
   const caption = value => text(value, 10, 'medium', quiet);
   const field = (label, value, size = 14) => col([caption(label), text(value, size, 'semibold')], 1, { flex: 1 });

@@ -842,17 +842,17 @@ async function fetchAgyData(ctx, config) {
  */
 const UI_USAGE_COLORS = {
   background: { light: '#FFFFFF', dark: '#151515' },
-  card: { light: 'rgba(255,255,255,0.62)', dark: 'rgba(255,255,255,0.075)' },
+  card: { light: 'rgba(255,255,255,0.65)', dark: 'rgba(255,255,255,0.08)' },
   primary: { light: '#171717', dark: '#FFFFFF' },
-  secondary: { light: '#616167', dark: '#ACACB3' },
-  neutral: { light: '#616167', dark: '#ACACB3' },
-  good: { light: '#16713D', dark: '#54D38A' },
+  secondary: { light: '#6E6E73', dark: '#98989D' },
+  neutral: { light: '#8E8E93', dark: '#636366' },
+  good: { light: '#0F7A3C', dark: '#52D085' },
   warning: { light: '#925000', dark: '#FFBC56' },
-  danger: { light: '#AF201A', dark: '#FF7D75' },
+  danger: { light: '#B81E1A', dark: '#FF7066' },
 };
 // 统一渐变：四个组件共用同一套深度（浅色明度 97.6% → 93.6%，深色 14.5% → 6.8%），
 // 色相随当前时刻缓慢漂移，并按小时桶做确定性微调 —— 每次刷新都可能略有不同。
-const GRAD_HUE = 236;
+const GRAD_HUE = 220;
 
 function gradHsl(h, s, l) {
   const hue = ((h % 360) + 360) % 360;

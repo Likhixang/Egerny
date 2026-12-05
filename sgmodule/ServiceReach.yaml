@@ -67,6 +67,7 @@ scriptings:
       name: ServiceReach
       script_url: https://raw.githubusercontent.com/Likhixang/Egerny/main/js/ServiceReach.js
       timeout: 20
+      update_interval: 300
       env:
         SHOW_YOUTUBE: "true"
         SHOW_NETFLIX: "true"

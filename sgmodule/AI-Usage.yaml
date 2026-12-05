@@ -63,6 +63,7 @@ scriptings:
       name: AI-Usage
       script_url: https://raw.githubusercontent.com/Likhixang/Egerny/main/js/AI-Usage.js
       timeout: 20
+      update_interval: 300
       env:
         PROVIDER: "CLIProxyAPI"
         SERVER_URL: ""

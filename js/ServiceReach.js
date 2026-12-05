@@ -19,14 +19,14 @@ const BAR_MAX_MS = 2000;
 const SLOW_MS = 800;
 
 const TONE = {
-  text: { light: '#0B0B0F', dark: '#FFFFFF' },
-  dim: { light: 'rgba(60,60,67,0.62)', dark: 'rgba(235,235,245,0.62)' },
-  faint: { light: 'rgba(60,60,67,0.40)', dark: 'rgba(235,235,245,0.36)' },
-  glass: { light: 'rgba(255,255,255,0.74)', dark: 'rgba(255,255,255,0.085)' },
-  hairline: { light: 'rgba(0,0,0,0.06)', dark: 'rgba(255,255,255,0.10)' },
-  good: { light: '#0B7A3E', dark: '#3DDC84' },
-  warn: { light: '#A65900', dark: '#FFB340' },
-  fail: { light: '#B81E16', dark: '#FF6B63' },
+  text: { light: '#151515', dark: '#FFFFFF' },
+  dim: { light: '#6E6E73', dark: '#98989D' },
+  faint: { light: '#8E8E93', dark: '#636366' },
+  glass: { light: 'rgba(255,255,255,0.65)', dark: 'rgba(255,255,255,0.08)' },
+  hairline: { light: 'rgba(0,0,0,0.07)', dark: 'rgba(255,255,255,0.10)' },
+  good: { light: '#0F7A3C', dark: '#52D085' },
+  warn: { light: '#925000', dark: '#FFBC56' },
+  fail: { light: '#B81E1A', dark: '#FF7066' },
 };
 
 // SVG 一次性光栅化，无法跟随深浅色：统一使用明亮系统色，两种模式都可辨。
@@ -123,7 +123,7 @@ function ringImage(fraction, color, size, stroke) {
 
 // 统一渐变：四个组件共用同一套深度（浅色明度 97.6% → 93.6%，深色 14.5% → 6.8%），
 // 色相随当前时刻缓慢漂移，并按小时桶做确定性微调 —— 每次刷新都可能略有不同。
-const GRAD_HUE = 218;
+const GRAD_HUE = 220;
 
 function gradHsl(h, s, l) {
   const hue = ((h % 360) + 360) % 360;
@@ -317,7 +317,7 @@ function compactCard(row, innerWidth) {
     barImage(fractionOf(entry), tone.bar, innerWidth, 3),
   ], {
     padding: [5, 7, 5, 7],
-    borderRadius: 13,
+    borderRadius: 12,
     backgroundColor: TONE.glass,
     borderWidth: 0.5,
     borderColor: TONE.hairline,
@@ -345,7 +345,7 @@ function rowCard(row, innerWidth) {
     barImage(fractionOf(entry), tone.bar, innerWidth, 4),
   ], {
     padding: [8, 9, 8, 9],
-    borderRadius: 15,
+    borderRadius: 12,
     backgroundColor: TONE.glass,
     borderWidth: 0.5,
     borderColor: TONE.hairline,

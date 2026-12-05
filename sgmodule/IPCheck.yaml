@@ -23,6 +23,7 @@ env_schema:
     options:
       - "true"
       - "false"
+    default_value: "false"
 
 scriptings:
   - generic:

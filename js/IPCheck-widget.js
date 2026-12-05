@@ -373,14 +373,14 @@ const C = {
   textTertiary: { light: "#8E8E93", dark: "#636366" },
 
   widgetBg: { light: "#FFFFFF", dark: "#151515" },
-  cardBg: { light: "rgba(0, 0, 0, 0.04)", dark: "rgba(255, 255, 255, 0.08)" },
-  cardBorder: { light: "rgba(0, 0, 0, 0.06)", dark: "rgba(255, 255, 255, 0.08)" },
-  pillBg: { light: "rgba(0, 0, 0, 0.05)", dark: "rgba(255, 255, 255, 0.10)" }
+  cardBg: { light: "rgba(255,255,255,0.65)", dark: "rgba(255,255,255,0.08)" },
+  cardBorder: { light: "rgba(0,0,0,0.07)", dark: "rgba(255,255,255,0.10)" },
+  pillBg: { light: "rgba(0,0,0,0.05)", dark: "rgba(255,255,255,0.10)" }
 };
 
 // 统一渐变：四个组件共用同一套深度（浅色明度 97.6% → 93.6%，深色 14.5% → 6.8%），
 // 色相随当前时刻缓慢漂移，并按小时桶做确定性微调 —— 每次刷新都可能略有不同。
-const GRAD_HUE = 168;
+const GRAD_HUE = 220;
 
 function gradHsl(h, s, l) {
   const hue = ((h % 360) + 360) % 360;
@@ -441,7 +441,7 @@ function renderSystemSmall(d, family) {
         gap: 2,
         padding: [6, 8, 6, 8],
         backgroundColor: C.cardBg,
-        borderRadius: 9,
+        borderRadius: 12,
         borderWidth: 0.5,
         borderColor: C.cardBorder,
         children: [
@@ -488,7 +488,7 @@ function renderSystemSmall(d, family) {
         gap: 4,
         padding: [6, 8, 6, 8],
         backgroundColor: C.cardBg,
-        borderRadius: 9,
+        borderRadius: 12,
         borderWidth: 0.5,
         borderColor: C.cardBorder,
         children: [
@@ -650,7 +650,7 @@ function metricCard(title, rows) {
     gap: 4,
     padding: [7, 8, 7, 8],
     backgroundColor: C.cardBg,
-    borderRadius: 9,
+    borderRadius: 12,
     borderWidth: 0.5,
     borderColor: C.cardBorder,
     children: [
@@ -678,7 +678,7 @@ function createCleanColumn({ sourceName, scoreVal, scoreColor, tagPrimary, tagSe
     gap: 3,
     padding: [7, 8, 7, 8],
     backgroundColor: C.cardBg,
-    borderRadius: 9,
+    borderRadius: 12,
     borderWidth: 0.5,
     borderColor: C.cardBorder,
     children: [
