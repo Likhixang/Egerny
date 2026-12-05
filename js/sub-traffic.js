@@ -404,16 +404,24 @@ async function measureRegions(ctx, cfg, targets) {
     if (!route || typeof region !== 'string' || (!/^[A-Z]{2}$/.test(region) && !Object.values(subRegLabels).includes(region))) continue;
     const options = {
       timeout: 5000, credentials: 'omit', redirect: 'manual', headers: { 'Cache-Control': 'no-cache, no-store' },
-      ...(route.policy != null ? { policy: route.policy } : { policyDescriptor: route.descriptor }),
+      // Egern 内联描述符是一整条 Surge 节点定义，不是等号右侧的参数。
+      ...(route.policy != null ? { policy: route.policy } : { policyDescriptor: `Widget-${region} = ${route.descriptor}` }),
     };
     probes.push((async () => {
       const started = Date.now();
       try {
         const response = await ctx.http.get(url.href, options);
         if (response?.status >= 200 && response.status < 300) return { region, ms: Math.max(0, Date.now() - started), status: 'ok' };
+        const code = Number(response?.status);
+        if (Number.isInteger(code) && code >= 100 && code <= 599) return { region, ms:null, status:'failed', reason:`HTTP ${code}` };
       } catch (err) {
-        const timeout = [err?.name, err?.code, err?.message, err?.error, err].some(s => typeof s === 'string' && /timeout|timed\s*out|超时|逾時/i.test(s));
-        if (timeout) return { region, ms: null, status: 'timeout' };
+        // 只展示固定类别，不展示可能包含订阅凭据的原始异常。
+        const message = [err?.name, err?.code, err?.message, err?.error, err].filter(s => typeof s === 'string').join(' ');
+        if (/timeout|timed\s*out|超时|逾時/i.test(message)) return { region, ms:null, status:'timeout' };
+        const reason = /policy|descriptor|策略|描述符/i.test(message) ? (route.policy ? '策略错误' : '节点参数错误')
+          : /tls|certificate|ssl|证书/i.test(message) ? 'TLS 错误'
+          : /dns|enotfound|解析失败/i.test(message) ? 'DNS 错误' : '连接失败';
+        return { region, ms:null, status:'failed', reason };
       }
       return { region, ms: null, status: 'failed' };
     })());
@@ -492,7 +500,7 @@ function renderWidget(cfg, state, regions, family) {
 
   // 顺序来自调用方；每个耗时必须带地区，失败和超时不伪装成 0 ms。
   const samples = (regions || []).filter(r => r && typeof r.region === 'string' && r.region.trim());
-  const result = r => r.status === 'timeout' ? '超时' : r.status === 'failed' ? '失败' : known(r.ms) ? `${Math.round(r.ms)} ms` : '未测';
+  const result = r => r.status === 'timeout' ? '超时' : r.status === 'failed' ? (r.reason || '无响应') : known(r.ms) ? `${Math.round(r.ms)} ms` : '未测';
   const probeLine = r => `${r.region} ${result(r)}`;
   if (family === 'accessoryInline') {
     const line = blocked ? (setup ? '请填写 SUB_URL' : issue) : [t ? quotaLine : '', samples[0] ? probeLine(samples[0]) : !t ? '暂无地区结果' : ''].filter(Boolean).join(' · ');

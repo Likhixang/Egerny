@@ -84,6 +84,23 @@ test('地区按首次可用节点排序去重；策略表优先，其次旧地�
   assert.deepEqual(buildRegionalTargets({}, []), []);
 });
 
+test('订阅节点在 HTTP 边界使用完整 Surge 行；命名策略保持原名', async () => {
+  const { measureRegions } = load(Date);
+  const { nodes } = parseNodes('香港 1 = socks5, localhost, 1080\ntrojan://example@localhost:443#JP02');
+  const targets = buildRegionalTargets({}, nodes);
+  const options = [];
+  const ctx = { http: { async get(url, opts) {
+    options.push(opts);
+    if (!/^.+?\s*?=\s*?.+?\s*?,.+?/.test(opts.policyDescriptor)) throw new Error('invalid policy descriptor');
+    return {status:204};
+  } } };
+  const rows = await measureRegions(ctx,{testUrl:'https://example.invalid'},targets);
+  assert.deepEqual(rows.map(r => r.status),['ok','ok']);
+  assert.ok(options.every(o => !('policy' in o)));
+  assert.match(options[0].policyDescriptor,/ = socks5, localhost, 1080$/);
+  assert.match(options[1].policyDescriptor,/ = trojan, localhost, 443, password=example$/);
+});
+
 test('ctx.http：每次恰有一个指定路由，结果有序，只接受 2xx，不回显凭据', async () => {
   let now = 100, calls = [];
   const { measureRegions } = load({ now: () => now });
@@ -108,9 +125,10 @@ test('ctx.http：每次恰有一个指定路由，结果有序，只接受 2xx�
   ]);
   assert.deepEqual(rows, [
     { region: 'HK', ms: 17, status: 'ok' }, { region: 'JP', ms: null, status: 'timeout' },
-    ...['SG', 'TW', 'US', 'MO'].map(region => ({ region, ms: null, status: 'failed' })),
+    ...['策略错误','HTTP 302','HTTP 403'].map((reason,i) => ({region:['SG','TW','US'][i], ms:null, status:'failed', reason})),
+    {region:'MO', ms:null, status:'failed'},
   ]);
-  assert.equal(calls.length, 6); assert.equal(calls[0].opts.policyDescriptor, descriptor);
+  assert.equal(calls.length, 6); assert.equal(calls[0].opts.policyDescriptor, `Widget-HK = ${descriptor}`);
   assert.ok(calls.every(c => c.url === cfg.testUrl));
   assert.equal(calls[2].opts.policy, 'missing');
   for (const targets of [[], [null, { region: 'HK' }, { region: 'JP', policy: ' ' }]]) assert.deepEqual(await measureRegions(ctx, cfg, targets), []);
