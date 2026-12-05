@@ -1,5 +1,6 @@
 name: "订阅流量"
-description: "单订阅流量与延迟监控：展示剩余流量、已用 / 总量、今日已用、近 7 天用量、用完预测、到期 / 重置倒计时，以及该订阅节点的实际 HTTP 连通性延迟（iOS 液态玻璃风格，支持主屏小 / 中 / 大与锁屏三种尺寸）"
+manual: "https://raw.githubusercontent.com/Likhixang/Egerny/main/markdown/sub-traffic.md"
+description: "单个订阅的剩余流量与各地区线路的 HTTP 延迟，适配主屏四种尺寸和锁屏三种尺寸。"
 author: "Likhixang"
 homepage: "https://github.com/Likhixang/Egerny"
 icon: "chart.pie.fill"
@@ -15,7 +16,7 @@ env_schema:
     default_value: ""
   TOTAL_GB:
     name: 套餐总量（GB）
-    description: 可选；填了优先使用，留空读取订阅返回的 total，都没有显示 ∞
+    description: 可选；填了优先使用，留空读取订阅返回的 total，缺失时不估算，只有明确 total=0 才视为不限量
     default_value: ""
   RESET_DAY:
     name: 流量重置日
@@ -31,13 +32,17 @@ env_schema:
     name: 延迟测试 URL
     description: HTTP 连通性测速目标地址，默认 https://www.google.com/generate_204
     default_value: "https://www.google.com/generate_204"
+  REGION_POLICIES:
+    name: 地区与策略对应表（可选）
+    description: '填写 JSON，例如 {"香港":"HK 自动","日本":"JP 自动"}；值必须与 Egern 中的策略名一致。留空自动从订阅节点名称识别地区。'
+    default_value: ""
   POLICY_NAME:
     name: 测速策略名（可选）
-    description: Egern 策略组或节点名；填了直接测该策略，留空则从订阅节点自动测速
+    description: 兼容旧配置；仅测名称中可识别地区的策略。通用策略名改为从订阅识别，不作为地区测速。
     default_value: ""
   LATENCY_SAMPLE_COUNT:
-    name: 节点测速抽样数
-    description: 从订阅解析节点测速时的最大测试节点数（1~12），默认 6
+    name: 最多测速地区数
+    description: 每地区测一条代表线路，1~12，默认 6；不测当前尺寸放不下的地区。
     default_value: "6"
   REFRESH_HOURS:
     name: 刷新间隔（小时）
@@ -60,6 +65,7 @@ scriptings:
         RESET_DAY: ""
         LATENCY_METHOD: "connect"
         LATENCY_TEST_URL: "https://www.google.com/generate_204"
+        REGION_POLICIES: ""
         POLICY_NAME: ""
         LATENCY_SAMPLE_COUNT: "6"
         REFRESH_HOURS: "2"
