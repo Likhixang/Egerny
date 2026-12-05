@@ -1,6 +1,6 @@
 name: "订阅流量"
 manual: "https://raw.githubusercontent.com/Likhixang/Egerny/main/markdown/sub-traffic.md"
-description: "读取单个订阅，展示套餐已用、剩余与总量，适配主屏四种尺寸和锁屏三种尺寸。"
+description: "读取单个订阅，展示套餐用量与按地区统计的节点数量（不测速），适配主屏四种尺寸和锁屏三种尺寸。"
 author: "Likhixang"
 homepage: "https://github.com/Likhixang/Egerny"
 icon: "chart.pie.fill"
@@ -34,7 +34,7 @@ env_schema:
 scriptings:
   - generic:
       name: "sub-traffic"
-      script_url: "https://raw.githubusercontent.com/Likhixang/Egerny/339462351d143d221b4ec35a6225e17e88e48fe9/js/sub-traffic.js"
+      script_url: "https://raw.githubusercontent.com/Likhixang/Egerny/96eeac327c0e5815f049891990acd6b74cd1d878/js/sub-traffic.js"
       timeout: 30
       env:
         SUB_URL: ""
