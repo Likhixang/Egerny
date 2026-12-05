@@ -75,6 +75,21 @@ test('完整分布：各尺寸高度、地区合计、存储脱敏和单订阅�
   }
 });
 
+test('中号使用整行读数，大号展示每日读数和节点数量占比',async()=>{
+  const {renderWidget}=await load('\nexport {renderWidget};');
+  const cfg={name:'超长订阅名称'.repeat(12),refreshHours:2};
+  const regions=['印度尼西亚','澳大利亚','新加坡','香港','美国','日本','台湾','德国','韩国'];
+  const rows=regions.map((region,i)=>({region,count:1234-i}));
+  const state={traffic:{remaining:9*2**30,total:10*2**30,used:2**30,upload:2**29,download:2**29}, inventory:{total:rows.reduce((s,r)=>s+r.count,0),rows}, mode:'live', updatedAt:Date.now(),hist:[null,0,1e6,2e6,3e6,null,4e6],today:4e6};
+  const containsText=n=>n.type==='text'||(n.children||[]).some(containsText);
+  function safeRows(n){if(n.direction==='row')assert.ok(n.children.filter(containsText).length<=1,'two text-bearing children compete for width');(n.children||[]).forEach(safeRows);}
+  for(const snapshot of [state,{...state,inventory:null},{...state,traffic:null,mode:'missing'},{...state,mode:'stale'}]){
+    const w=renderWidget(cfg,snapshot,'systemMedium');safeRows(w);assert.ok(pointHeight(w)<=141);
+  }
+  const big=renderWidget(cfg,state,'systemLarge');assert.ok(pointHeight(big)<=310,pointHeight(big));
+  assert.match(text(big),/977 KB/);assert.match(text(big),/0 B/);assert.match(text(big),/印度尼西亚 1234/);assert.match(text(big),/其余/);
+});
+
 test('套餐覆盖、文本回退、月底重置及配置默认值',async () => {
   const {parseUserInfo,parseBodyInfo,applyPlanTotal,nextReset,readConfig} = await load('\nexport {parseUserInfo,parseBodyInfo,applyPlanTotal,nextReset,readConfig};');
   assert.equal(parseUserInfo('upload=1'),null);

@@ -324,12 +324,38 @@ function renderWidget(cfg, state, family) {
     return col([row([text('节点分布',compact ? 10 : 12,'semibold',ink,{flex:1}),caption(inventoryTitle)]),...lines],compact ? 4 : 6,
       {...panel,padding:compact ? 7 : 10});
   };
+  // 地区占比始终相对于订阅总节点数，而不是当前可见行。
+  function regionLedger(limit) {
+    const data=cells(limit), lines=[];
+    for(let i=0;i<data.length;i+=2) {
+      const pair=data.slice(i,i+2).map(r=> text(`${r.region} ${r.count}  ·  ${Math.round(100*r.count/inv.total)}%`,12,'medium',ink,{flex:1}));
+      if(pair.length===1) pair.push({type:'spacer',flex:1});
+      lines.push(row(pair,10));
+    }
+    return col([text(`地区分布  ·  ${inventoryTitle}`,12,'semibold',accent),...lines],4,{...panel,padding:8});
+  }
   const summary = useUsed ? '总量未提供' : `已用 ${used} · 总量 ${total}`;
   if (family === 'accessoryInline') return root([text(prefix + (blocked ? issue : quotaLine), 12, 'semibold')], 0);
   if (family === 'accessoryRectangular') return root([text(prefix + (blocked ? issue : quotaLine), 14, 'bold'), text(inv ? `${inventoryTitle} · ${inv.rows[0].region} ${inv.rows[0].count}` : blocked ? detail : summary, 11)], 2, 2);
 
+  // 中号不嵌套文字列；每一行只交给一个原生 text，让长标签不能压到相邻数字。
+  if ((family === 'systemMedium' || (!small && !large && !xl && !lock))) {
+    const chars = Array.from(name.replace(/\s+/g,' '));
+    const shortName = chars.length > 10 ? chars.slice(0,9).join('')+'…' : chars.join('');
+    const title = [shortName, stale || state.inventoryStale ? '缓存' : '', inv ? `${inv.total} 个节点` : ''].filter(Boolean).join('  ·  ');
+    const lines = [text(title,12,'semibold',quiet), text(blocked ? issue : quotaLine,blocked ? 17 : 22,'bold')];
+    if (!blocked) lines.push(text([summary,known(state.today) ? `今日 ${fmtBytes(state.today)}` : ''].filter(Boolean).join('  ·  '),11));
+    if (inv) {
+      const compact=cells(4).map(r=>`${r.region} ${r.count}`);
+      for (let i=0;i<compact.length;i+=2) lines.push(text(compact.slice(i,i+2).join('     ·     '),12,'medium',accent));
+    } else if (blocked) lines.push(text(detail,12,'medium',quiet));
+    else if (state.updatedAt) lines.push(caption(`更新 ${stamp(state.updatedAt,true)}`));
+    return root(lines,10,3);
+  }
+
   if (blocked) {
     const headline = col([text(issue, small ? 16 : xl ? 27 : 21, 'bold'), text(detail, small ? 11 : 13, 'regular', quiet, { maxLines: 2 })], 5);
+    if (large && inv) return root([header(),headline,regionLedger(16)],12,6);
     if (inv) return root([header(), text(issue,small ? 12 : 15,'medium',quiet), inventoryGrid(small ? 2 : large ? 8 : xl ? 16 : 4,small ? 1 : xl ? 4 : 2,small || (!large && !xl))],small ? 9 : 12,4);
     if (small) return root([header(), space(), headline, space()], 11, 2);
     const guide = col([caption(setup ? '配置订阅' : '重新连接'), text(action, 13, 'medium', ink, { maxLines: 2 })], 5, { ...panel, padding: 12 });
@@ -347,13 +373,7 @@ function renderWidget(cfg, state, family) {
   };
   if (small) return root([header(),hero(23),...meter(),caption(summary),space(),
     ...(inv ? [caption(inventoryTitle),text(cells(2).map(r=>`${r.region} ${r.count}`).join(' · '),11,'semibold',accent)] : [])], 10, 2);
-  if (!large && !xl) {
-    const overview = col([hero(25),...meter()], 4, {flex:1});
-    const details = col([caption(`已用 ${used}`),caption(`总量 ${total}`),caption(`今日观测 ${today}`)], 4, {flex:1,...panel,padding:8});
-    if (inv) return root([header(), row([col([hero(23),...meter(),caption(`已用 ${used}`),caption(`总量 ${total}`)],3,{flex:1}),
-      {...inventoryGrid(6,2,true),flex:1.2}],10),caption(`今日观测 ${today}`)],10,4);
-    return root([header(),space(),row([overview,details],10),space()], 12, 3);
-  }
+
 
   // 7 个按日位置，末端是快照当天。缺测用点，真实零用量用短横。
   const history = () => {
@@ -375,10 +395,24 @@ function renderWidget(cfg, state, family) {
   if (xl && inv) return root([header(),row([
     col([overview,details,history(),caption(period())],10,{flex:1}),
     {...inventoryGrid(20,3),flex:1.45}],18,{alignItems:'start'})],16,12);
-  if (large && inv) return root([header(),row([{...overview,flex:1},col([caption(`上传 ${fmtBytes(t.upload)}`),caption(`下载 ${fmtBytes(t.download)}`),caption(`已用 ${used}`)],3,{flex:1})],14),
-    inventoryGrid(8,2),history(),caption(period())],12,5);
-  if (xl) return root([header(),space(),row([{...overview,flex:1},{...details,flex:1}],22),history(),caption(period()),space()],18,9);
-  return root([header(),space(),overview,details,history(),caption(period()),space()],13,5);
+  if (large) {
+    const values = state.hist;
+    const peak = Math.max(1,...values.filter(known));
+    const samples = values.filter(known);
+    const day = Math.floor((Date.now()+UTC8)/DAY_MS);
+    const week = col([text('近七日观测用量',12,'semibold',accent),row(values.map((v,i)=>{
+      const d = new Date((day-6+i)*DAY_MS);
+      return col([mark(known(v) ? accent : quiet,known(v) ? 12 : 3,known(v) ? Math.max(2,Math.round(18*v/peak)) : 2),
+        text(fmtBytes(v),10,'medium'),caption(i===6 ? '今日' : `${d.getUTCMonth()+1}/${d.getUTCDate()}`)],1,{flex:1,alignItems:'center'});
+    }),2,{alignItems:'end'})],3);
+    const split = [known(t.upload) ? `上传 ${fmtBytes(t.upload)}` : '',known(t.download) ? `下载 ${fmtBytes(t.download)}` : ''].filter(Boolean).join('  ·  ');
+    const quota = col([text(quotaLine,24,'bold'),...meter(),text(summary,12),...(split ? [caption(split)] : [])],2);
+    const sections = [header(),quota];
+    if(inv) sections.push(regionLedger(8));
+    sections.push(samples.length ? week : col([text('近七日观测用量',12,'semibold',accent),caption('尚无用量差值记录')],3),caption(period()));
+    return root(sections,10,3);
+  }
+  return root([header(),space(),row([{...overview,flex:1},{...details,flex:1}],22),history(),caption(period()),space()],18,9);
 }
 
 export default async function (ctx) {
