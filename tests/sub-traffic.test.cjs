@@ -6,60 +6,15 @@ const load = suffix => import('data:text/javascript;base64,' + Buffer.from(sourc
 const script = load('');
 const sub = 'https://subscription.invalid/list?token=private';
 const header = 'upload=0;download=1073741824;total=10737418240';
-const nodes = ['香港 A','香港 B','日本','新加坡','美国','韩国','台湾','英国','德国'].map((s,i) => `${s} = trojan, n${i}.invalid, 443, password=private`).join('\n');
-function harness(family, env = {}, info = header, body = nodes, cache = new Map()) {
-  const probes = [];
-  const ctx = { env: { SUB_URL: sub, ...env }, widgetFamily: family,
-    http: { async get(url, opts) {
-      if (url === sub) {
-        if (body === null) throw Error('private network details');
-        return { status: 200, headers: { get: key => key === 'subscription-userinfo' ? info : null }, text: async () => body };
-      }
-      probes.push(opts); return { status: 204 };
-    } },
-    storage: { getJSON: k => cache.has(k) ? JSON.parse(cache.get(k)) : null, setJSON: (k,v) => cache.set(k,JSON.stringify(v)) } };
-  return { ctx, probes };
+const families = ['systemSmall','systemMedium','systemLarge','systemExtraLarge','accessoryInline','accessoryCircular','accessoryRectangular'];
+function harness(family,info=header,body='',cache=new Map(),status=200) {
+  const calls=[]; let reads=0;
+  const ctx={widgetFamily:family,env:{SUB_URL:sub},http:{async get(url, opts) {
+    calls.push({url,opts}); return {status,headers:{get:k=> k==='subscription-userinfo'?info:null},text:async()=>{ reads++; return body; }};
+  }},storage:{getJSON:k=>cache.has(k)?JSON.parse(cache.get(k)):null,setJSON:(k,v)=>cache.set(k,JSON.stringify(v))}};
+  return {ctx,calls,reads:()=>reads};
 }
-function text(w) { return [w.text, ...(w.children || []).map(text)].filter(Boolean).join(' '); }
-const caps = { systemSmall:2, systemMedium:4, systemLarge:6, systemExtraLarge:12, accessoryInline:1, accessoryRectangular:2, accessoryCircular:0 };
-for (const [family,cap] of Object.entries(caps)) {
-  test(`${family}: 地区标签、测速上限与凭据隔离`, async () => {
-    const {ctx,probes} = harness(family,{LATENCY_SAMPLE_COUNT:'12', SUB_NAME:'很长的订阅名'.repeat(10)});
-    const widget = await (await script).default(ctx);
-    assert.equal(widget.type,'widget'); assert.ok(Date.parse(widget.refreshAfter));
-    assert.equal(probes.length,Math.min(cap,8));
-    if (cap) assert.match(text(widget),/香港/);
-    if (cap >= 2) assert.match(text(widget),/日本/);
-    if (cap >= 6) assert.match(text(widget),/台湾/);
-    if (family === 'systemExtraLarge') assert.match(text(widget),/德国/);
-    if (!cap) assert.doesNotMatch(text(widget),/ms/);
-    assert.doesNotMatch(text(widget),/最佳|平均延迟|最差|private|\.invalid/);
-    assert.ok(probes.every(p => p.policy || p.policyDescriptor));
-  });
-}
-test('无默认路由替代；总量缺失不是不限量', async () => {
-  const {ctx,probes} = harness('systemMedium',{},'upload=0;download=1073741824','');
-  const w = await (await script).default(ctx);
-  assert.equal(probes.length,0); assert.match(text(w),/已用/); assert.doesNotMatch(text(w),/不限量|∞|\d+ ms/);
-});
-test('无 URL 不请求；纯节点订阅也展示地区',async () => {
-  for (const family of Object.keys(caps)) {
-    const w = await (await script).default({env:{},widgetFamily:family});
-    assert.equal(w.type,'widget'); assert.ok(text(w).trim());
-  }
-  const {ctx} = harness('systemMedium',{},null);
-  assert.match(text(await (await script).default(ctx)),/香港/);
-});
-test('各尺寸标注缓存；不复用旧测速、不保存凭据或显示原始异常',async () => {
-  const cache = new Map(); const run = (await script).default;
-  await run(harness('systemSmall',{},header,nodes,cache).ctx);
-  for (const family of Object.keys(caps)) {
-    const {ctx,probes} = harness(family,{},null,null,cache);
-    const w = await run(ctx);
-    assert.match(text(w),/缓存/); assert.doesNotMatch(text(w),/private|\d+ ms/); assert.equal(probes.length,0);
-  }
-  assert.doesNotMatch(JSON.stringify(Array.from(cache)),/private|\.invalid/);
-});
+function text(w) {return [w.text,...(w.children||[]).map(text)].filter(Boolean).join(' ');}
 // Conservative intrinsic height budget, not a WidgetKit screenshot.
 function pointHeight(n) {
   if (n.type === 'text') return n.font.size * 1.3 * n.maxLines;
@@ -70,17 +25,31 @@ function pointHeight(n) {
   const content = n.direction === 'row' ? Math.max(0,...heights) : heights.reduce((a,b)=>a+b,0) + (n.gap || 0)*Math.max(0,heights.length-1);
   return Math.max(n.height || 0, content + (Array.isArray(p) ? p[0]+p[2] : p*2));
 }
-test('七种尺寸在完整数据和配置提示下符合原生 DSL 与高度预算', async () => {
-  const limits = {systemSmall:141,systemMedium:141,systemLarge:310,systemExtraLarge:310,accessoryInline:20,accessoryRectangular:55,accessoryCircular:48};
-  const policies = Object.fromEntries(['HK','JP','SG','US','TW','KR','AU','FR','GB','DE','CA','NL'].map(k=>[k,k+' auto']));
-  for (const [family,limit] of Object.entries(limits)) {
-    for (const ctx of [harness(family,{REGION_POLICIES:JSON.stringify(policies),LATENCY_SAMPLE_COUNT:'12'}).ctx, {env:{},widgetFamily:family}]) {
-      const w = await (await script).default(ctx); const h = pointHeight(w);
-      assert.ok(h <= limit,`${family}: ${h} > ${limit}`);
-    }
-  }
+const limits = [141,141,310,310,20,48,55];
+for (const [i,family] of families.entries()) test(`${family} 只读取订阅并展示用量`,async()=>{
+  const run=(await script).default;
+  const cache=new Map(), h=harness(family,header,'',cache);
+  h.ctx.env.LATENCY_TEST_URL='https://unexpected.invalid'; // 升级时的旧参数不影响请求。
+  const w=await run(h.ctx);
+  assert.equal(w.type,'widget'); assert.ok(Date.parse(w.refreshAfter)); assert.ok(pointHeight(w)<=limits[i]);
+  assert.match(text(w),family==='accessoryCircular' ? /90%/ : /9 GB/);
+  assert.deepEqual(h.calls.map(c=>c.url),[sub]); assert.equal(h.reads(),0);
+  const stale=await run(harness(family,null,'',cache,404).ctx); assert.match(text(stale),/缓存/);
+  const missing=harness(family,null,'trojan://private@node.invalid:443#HK');
+  const empty=await run(missing.ctx); assert.match(text(empty),/无用量|未提供用量/);
+  assert.ok(missing.calls.every(c=>c.url===sub));
+  assert.doesNotMatch(text(empty),/private|\.invalid|测[速试]|延迟|地区|0 B/);
+  assert.ok(pointHeight(empty)<=limits[i]);
+  const setup=await run({env:{},widgetFamily:family}); assert.ok(pointHeight(setup)<=limits[i]);
+  assert.doesNotMatch(JSON.stringify([...cache]),/private|\.invalid/);
 });
-
+test('总量缺失与明确不限量不同，正文剩余可独立显示',async()=>{
+  const run=(await script).default;
+  const unknown=text(await run(harness('systemSmall','upload=0;download=1073741824').ctx));
+  assert.match(unknown,/已用/); assert.match(unknown,/1 GB/);assert.doesNotMatch(unknown,/不限量|100%/);
+  assert.match(text(await run(harness('systemSmall','upload=0;download=1;total=0').ctx)),/不限量/);
+  const h=harness('systemSmall',null,'剩余流量：3 GB');assert.match(text(await run(h.ctx)),/3 GB/);assert.equal(h.calls.length,1);
+});
 test('套餐覆盖、文本回退、月底重置及配置默认值',async () => {
   const {parseUserInfo,parseBodyInfo,applyPlanTotal,nextReset,readConfig} = await load('\nexport {parseUserInfo,parseBodyInfo,applyPlanTotal,nextReset,readConfig};');
   assert.equal(parseUserInfo('upload=1'),null);
@@ -91,5 +60,5 @@ test('套餐覆盖、文本回退、月底重置及配置默认值',async () => 
   assert.equal(applyPlanTotal({planGB:20},parseBodyInfo('剩余流量：3 GB')).used,17 * 1024 ** 3);
   assert.equal(nextReset('',0),null);
   assert.equal(nextReset('31',Date.parse('2024-02-01T00:00:00Z')).date,Date.parse('2024-02-28T16:00:00Z'));
-  assert.equal(readConfig({env:{}}).refreshHours,2); assert.equal(readConfig({env:{}}).sample,6);
+  assert.equal(readConfig({env:{}}).refreshHours,2);
 });
