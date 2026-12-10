@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const root = new URL('../', import.meta.url);
 const widgetSource = fs.readFileSync(new URL('js/IPCheck-widget.js', root), 'utf8');
 const panelSource = fs.readFileSync(new URL('js/IPCheck.js', root), 'utf8');
-const expose = '\nglobalThis.api={parseSource,numScore,ipKey,normalize,collect,reportURL,maskIP,flagEmoji};';
+const expose = '\nglobalThis.api={selectSources,numScore,ipKey,normalize,collect,reportURL,maskIP,flagEmoji};';
 const wc = vm.createContext({ console });
 vm.runInContext(widgetSource.replace('export default async function (ctx)', 'async function main(ctx)') + expose + '\nglobalThis.entry=main;', wc);
 const pc = vm.createContext({ console, $argument:'', $httpClient:{get(_o,cb){ cb('unit-test no network'); }}, $done(){} });
@@ -16,6 +16,8 @@ const clone = v => structuredClone(v);
 const ids = ['nc','ipx','ipbot'];
 const names = {nc:'Net.Coffee',ipx:'ipx.al',ipbot:'ipbot.net'};
 const combinations = ['三源','Net.Coffee','ipx.al','ipbot.net','Net.Coffee + ipx.al','Net.Coffee + ipbot.net','ipx.al + ipbot.net'];
+const sourceKeys = {nc:'SHOW_NETCOFFEE',ipx:'SHOW_IPX',ipbot:'SHOW_IPBOT'};
+const sourceSettings = source => Object.fromEntries(ids.map(id => [sourceKeys[id], String(source === '三源' || source.split(' + ').includes(names[id]))]));
 const families = ['systemSmall','systemMedium','systemLarge','systemExtraLarge','accessoryCircular','accessoryRectangular','accessoryInline'];
 const flatten = n => [n.text || '',n.src?.startsWith('data:image/svg') ? n.src : '',...(n.children || []).map(flatten)].join(' ');
 // Contract stubs only: boundary / failure inputs, NOT claimed to be live API measurements.
@@ -42,7 +44,7 @@ function dispatch(data=payloads(), opts={}) {
 async function run(host,source='三源',family='systemMedium',data=payloads(),opts={}) {
   const d=dispatch(data,opts);
   if(host==='widget') {
-    const output=await wc.entry({widgetFamily:family,env:{Source:source,MarkIP:opts.mark?'true':'false'},http:{get:async(url,o)=>{
+    const output=await wc.entry({widgetFamily:family,env:opts.env ?? {...sourceSettings(source),MarkIP:opts.mark?'true':'false'},http:{get:async(url,o)=>{
       assert.ok([6000,9000].includes(o.timeout));
       const r=await d.get(url,o.timeout,o.headers); return {status:opts.status?.[new URL(url).hostname] ?? 200,text:async()=>r.body};
     }}});
@@ -50,7 +52,7 @@ async function run(host,source='三源',family='systemMedium',data=payloads(),op
   }
   let finish;
   const completed=new Promise(resolve=>{finish=resolve;});
-  const context=vm.createContext({console,$argument:opts.argument ?? `MarkIP=${!!opts.mark};Source=${source}`,
+  const context=vm.createContext({console,$argument:opts.argument ?? Object.entries({MarkIP:String(!!opts.mark),...sourceSettings(source)}).map(([k,v])=>k+'='+v).join(';'),
     $httpClient:{get:(o,cb)=>{
       assert.ok([6,9].includes(o.timeout));
       d.get(o.url,o.timeout*1000,o.headers).then(r=>cb(null,{status:opts.status?.[new URL(o.url).hostname] ?? 200},r.body),e=>cb(String(e),null,''));
@@ -71,7 +73,7 @@ function validate(node) {
 for(const host of ['widget','panel']) {
   test(host+': seven selections only contact selected domains and one common IP',async()=>{
     for(const selection of combinations) {
-      const selected=plain(wc.api.parseSource(selection));
+      const selected=ids.filter(id=>sourceSettings(selection)[sourceKeys[id]]==='true');
       const r=await run(host,selection);
       if(host==='widget') validate(r.output);
       for(const call of r.calls) {
@@ -102,8 +104,8 @@ for(const host of ['widget','panel']) {
   test(host+': no IP, malformed JSON, report mismatch fail closed; IPv6 and masking',async()=>{
     let r=await run(host,'三源','systemLarge',payloads(),{traceText:'ip=not-an-ip'});assert.equal(r.calls.length,1);assert.match(r.text,/未知 IP/);assert.match(r.text,/所有数据源不可用/);
     r=await run(host,'三源','systemLarge',payloads(),{raw:{nc:'{}',ipx:'not JSON'}});assert.match(r.text,/不可用/);assert.match(r.text,/100/);
-    const p=payloads();p.nc.ip='8.8.8.9';
-    r=await run(host,'三源','systemLarge',p,{traceText:'ip=8.8.8.8'});assert.match(r.text,/返回 IP 不一致/);assert.match(r.text,/78/);
+    const p=payloads();p.ipx.ip='8.8.8.9';
+    r=await run(host,'三源','systemLarge',p,{traceText:'ip=8.8.8.8'});assert.match(r.text,/返回 IP 不一致/);assert.ok(r.text.includes(String(Math.round((63+100)/2))));
     const v6='2001:db8:1234:5678:9abc:def0:1234:5678';
     r=await run(host,'三源','systemLarge',payloads(v6),{mark:true});assert.ok(!r.text.includes(v6));assert.ok(r.text.includes('2001:db8:*'));
     for(const call of r.calls.filter(c=>!c.url.endsWith('trace'))) assert.ok(call.url.includes(encodeURIComponent(v6)));
@@ -121,13 +123,14 @@ test('all seven widget families x seven source choices x success/partial/all-fai
     }
   }
 });
-test('parsers remain identical, exact domain aliases do not confuse ipbot.net with NC',()=>{
+test('switch semantics remain identical, default-on and legacy Source ignored',()=>{
   for(const api of [wc.api,pc.api]) {
-    assert.deepEqual(plain(api.parseSource('ipbot.net')),['ipbot']);
-    assert.deepEqual(plain(api.parseSource('netcoffee+ipx')),['nc','ipx']);
-    assert.deepEqual(plain(api.parseSource('IPBOT + NC')),['nc','ipbot']);
-    assert.deepEqual(plain(api.parseSource('ipx + ipx')),['ipx']);
-    assert.throws(()=>api.parseSource('internet'));
+    assert.deepEqual(plain(api.selectSources()),ids);
+    for(const value of [undefined, null, '', ' ', true, 'true']) assert.deepEqual(plain(api.selectSources({SHOW_NETCOFFEE:value})),ids);
+    assert.deepEqual(plain(api.selectSources({Source:'双源'})),ids);
+    assert.deepEqual(plain(api.selectSources({SHOW_NETCOFFEE:false})),['ipx','ipbot']);
+    assert.deepEqual(plain(api.selectSources({SHOW_IPX:' FALSE ',SHOW_IPBOT:'false'})),['nc']);
+    assert.deepEqual(plain(api.selectSources({SHOW_NETCOFFEE:'false',SHOW_IPX:'false',SHOW_IPBOT:'false'})),[]);
     for(const value of [null,undefined,'',' ',NaN,Infinity,true,'garbage']) assert.equal(api.numScore(value),null);
     assert.equal(api.numScore(0),0);assert.equal(api.numScore('0'),0);
     assert.equal(api.ipKey('2001:0db8::1'),api.ipKey('2001:db8:0:0:0:0:0:1'));
@@ -140,11 +143,15 @@ test('parsers remain identical, exact domain aliases do not confuse ipbot.net wi
   }
   assert.equal(widgetSource.match(/\/\/ BEGIN SHARED[\s\S]*?\/\/ END SHARED/)[0],panelSource.match(/\/\/ BEGIN SHARED[\s\S]*?\/\/ END SHARED/)[0]);
 });
-test('modules list seven options, matching defaults/timeouts/raw URLs; rules preserved and unique',()=>{
+test('modules expose independent default-on switches, matching timeouts/raw URLs; rules preserved',()=>{
   const yaml=fs.readFileSync(new URL('sgmodule/IPCheck.yaml',root),'utf8');
   const sg=fs.readFileSync(new URL('sgmodule/IPCheck.sgmodule',root),'utf8');
-  for(const selection of combinations) assert.ok(yaml.includes('"'+selection+'"'));
-  assert.match(yaml,/default_value: "三源"/);assert.match(yaml,/Source: "三源"/);assert.match(sg,/Source:三源/);
+  for(const key of Object.values(sourceKeys)) {
+    assert.match(yaml,new RegExp(key+':[\\s\\S]*?default_value: \"true\"'));
+    assert.ok(yaml.includes(key+': \"true\"'));
+    assert.ok(sg.includes(key+':true'));assert.ok(sg.includes(key+'={{{'+key+'}}}'));
+  }
+  assert.doesNotMatch(yaml,/\bSource:/);assert.doesNotMatch(sg,/Source:/);
   assert.match(yaml,/timeout: 20/);assert.match(sg,/timeout=20/);
   for(const domain of ['ip.net.coffee','ipx.al','ipbot.net']) {assert.ok(yaml.includes('match: '+domain));assert.ok(sg.includes('DOMAIN-SUFFIX,'+domain));}
   for(const [config,file] of [[yaml,'IPCheck-widget.js'],[sg,'IPCheck.js']]) assert.ok(config.includes('https://raw.githubusercontent.com/Likhixang/Egerny/main/js/'+file));
@@ -160,7 +167,7 @@ test('panel watchdog finishes a stalled callback, no healthy score is synthesize
   let finish;
   const completed=new Promise(resolve=>{finish=resolve;});
   const timers=new Set();
-  const c=vm.createContext({console,$argument:'Source=ipbot',
+  const c=vm.createContext({console,$argument:'SHOW_NETCOFFEE=false;SHOW_IPX=false;SHOW_IPBOT=true',
     setTimeout:(fn,ms)=>{assert.equal(ms,9000);const t=setTimeout(fn,1);timers.add(t);return t;},clearTimeout,
     $httpClient:{get:()=>{}},$done:finish});
   vm.runInContext(panelSource,c);
@@ -168,6 +175,39 @@ test('panel watchdog finishes a stalled callback, no healthy score is synthesize
   assert.match(result.content,/请求超时/);assert.match(result.content,/无评分/);
   for(const t of timers) clearTimeout(t);
 });
+
+for (const host of ['widget', 'panel']) {
+  test(host + ': unset switches and saved legacy Source use all three by default', async () => {
+    for (const source of [undefined, '', '双源', 'both', 'ipbot.net']) {
+      const r = await run(host, '三源', 'systemLarge', payloads(), {
+        env: { Source: source }, argument: source === undefined ? '' : 'Source=' + source
+      });
+      assert.equal(r.calls.length, 4);
+      for (const name of Object.values(names)) assert.ok(r.text.includes(name));
+    }
+  });
+  test(host + ': independent default-on switches disable only selected sources', async () => {
+    const r = await run(host, '三源', 'systemLarge', payloads(), {
+      env: { SHOW_NETCOFFEE: 'false' }, argument: 'SHOW_NETCOFFEE=false'
+    });
+    assert.equal(r.calls.length, 2);
+    assert.ok(r.calls.every(c => !c.url.includes('ip.net.coffee')));
+  });
+  test(host + ': all switches off makes no HTTP calls', async () => {
+    const env = { SHOW_NETCOFFEE: 'false', SHOW_IPX: 'false', SHOW_IPBOT: 'false' };
+    const r = await run(host, '三源', 'systemLarge', payloads(), {
+      env, argument: Object.entries(env).map(([k,v]) => k + '=' + v).join(';')
+    });
+    assert.equal(r.calls.length, 0);
+    assert.match(r.text, /未启用数据源/);
+  });
+  test(host + ': Net.Coffee response IP is not validated', async () => {
+    const data = payloads(); data.nc.ip = '8.8.8.9';
+    const r = await run(host, '三源', 'systemLarge', data, { traceText: 'ip=8.8.8.8' });
+    assert.doesNotMatch(r.text, /返回 IP 不一致|Net.Coffee.*不可用/);
+    assert.match(r.text, /63分/);
+  });
+}
 
 const fixtureDir=process.env.IPCHECK_FIXTURE_DIR;
 test('optional captured LIVE payload replay through both host entries (not device/network execution)',{skip:!fixtureDir},async()=>{

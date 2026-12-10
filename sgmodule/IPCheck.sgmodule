@@ -1,8 +1,8 @@
 #!name=IP 质检
-#!desc=三源 IP 质检（Net.Coffee + ipx.al + ipbot.net），任选单源、两源、三源；均分仅供参考。
+#!desc=三源 IP 质检（Net.Coffee + ipx.al + ipbot.net），三个独立开关默认全开；均分仅供参考。
 #!category=网络检测
-#!arguments=Proxy:DIRECT,MarkIP:false,Source:三源
-#!arguments-desc=Proxy: 选择策略组,默认DIRECT | MarkIP: IP 打码(true/false),默认 false | Source: 三源 / Net.Coffee / ipx.al / ipbot.net / Net.Coffee + ipx.al / Net.Coffee + ipbot.net / ipx.al + ipbot.net；默认三源
+#!arguments=Proxy:DIRECT,MarkIP:false,SHOW_NETCOFFEE:true,SHOW_IPX:true,SHOW_IPBOT:true
+#!arguments-desc=Proxy: 选择策略组,默认DIRECT | MarkIP: IP 打码(true/false),默认 false | SHOW_NETCOFFEE / SHOW_IPX / SHOW_IPBOT: 对应来源开关(true/false),默认全开
 
 [Rule]
 # 脚本自身数据源：内联兜底，规则集未就绪时仍走选定策略
@@ -17,4 +17,4 @@ IPCheck = script-name=IPCheck, title=IP 质检, content=刷新中…, style=info
 
 [Script]
 # 含 NC：6s + 并发 9s；其余：最多 9s + 9s，预留 2s 宿主开销
-IPCheck = type=generic, timeout=20, argument={{{MarkIP}}};{{{Source}}}, script-path=https://raw.githubusercontent.com/Likhixang/Egerny/main/js/IPCheck.js
+IPCheck = type=generic, timeout=20, argument=MarkIP={{{MarkIP}}};SHOW_NETCOFFEE={{{SHOW_NETCOFFEE}}};SHOW_IPX={{{SHOW_IPX}}};SHOW_IPBOT={{{SHOW_IPBOT}}}, script-path=https://raw.githubusercontent.com/Likhixang/Egerny/main/js/IPCheck.js

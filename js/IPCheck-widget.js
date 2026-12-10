@@ -10,13 +10,10 @@ const SOURCE_NAMES = { nc: "Net.Coffee", ipx: "ipx.al", ipbot: "ipbot.net" };
 const TRACE_TIMEOUT = 6000;
 const REPORT_TIMEOUT = 9000;
 
-function parseSource(raw) {
-  const text = String(raw == null ? "" : raw).trim().toLowerCase();
-  if (!text || ["三源", "all", "auto", "默认"].includes(text)) return SOURCE_IDS.slice();
-  const aliases = { "net.coffee": "nc", netcoffee: "nc", "net-coffee": "nc", coffee: "nc", nc: "nc", "ipx.al": "ipx", ipx: "ipx", "ipbot.net": "ipbot", ipbot: "ipbot" };
-  const ids = text.replace(/^仅\s*/, "").split(/\s*\+\s*/).map(t => aliases[t.trim()]);
-  if (ids.some(id => !id)) throw new Error("Source 无效：请选择三源或用 + 连接数据源");
-  return SOURCE_IDS.filter(id => ids.includes(id));
+function selectSources(settings = {}) {
+  const keys = { nc: "SHOW_NETCOFFEE", ipx: "SHOW_IPX", ipbot: "SHOW_IPBOT" };
+  // 未设置或留空时默认开启；不再读取旧版 Source，避免保存值阻断升级。
+  return SOURCE_IDS.filter(id => String(settings[keys[id]] ?? "").trim().toLowerCase() !== "false");
 }
 function numScore(value) {
   if (typeof value !== "number" && typeof value !== "string") return null;
@@ -116,8 +113,11 @@ async function readReport(get, id, ip) {
   const r = await get(reportURL(id, ip), REPORT_TIMEOUT, headers);
   let d;
   try { d = JSON.parse(r.body); } catch (e) { throw new Error("JSON 响应无效"); }
-  if (!d || typeof d !== "object" || !ipKey(d.ip)) throw new Error("响应缺少有效 IP");
-  if (ip && ipKey(d.ip) !== ipKey(ip)) throw new Error("返回 IP 不一致");
+  if (!d || typeof d !== "object") throw new Error("JSON 响应无效");
+  if (id !== "nc") {
+    if (!ipKey(d.ip)) throw new Error("响应缺少有效 IP");
+    if (ip && ipKey(d.ip) !== ipKey(ip)) throw new Error("返回 IP 不一致");
+  }
   return normalize(id, d);
 }
 async function collect(get, selected, markIP) {
@@ -152,7 +152,7 @@ async function collect(get, selected, markIP) {
   return { sources, overall, scoreCount: scores.length, displayIP: ip ? markIP ? maskIP(ip) : ip : "未知 IP",
     ipv6: ip.includes(":"), location: geo ? [flagEmoji(geo.countryCode), geo.city, geo.country || geo.countryCode].filter(Boolean).join(" ") : "未知位置",
     network: net ? [net.asn, net.org].filter(Boolean).join(" · ") : "未知网络",
-    state: !usable.length ? "所有数据源不可用" : usable.length !== sources.length ? "部分数据源不可用" : "响应正常",
+    state: !sources.length ? "未启用数据源" : !usable.length ? "所有数据源不可用" : usable.length !== sources.length ? "部分数据源不可用" : "响应正常",
     note: "口径不同，仅供参考" };
 }
 function failed(id, e) { return { id, name: SOURCE_NAMES[id], ok: false, score: null, error: e.message || "请求失败", rows: [] }; }
@@ -210,7 +210,7 @@ function softGradient() {
 export default async function (ctx) {
   try {
     const env = ctx.env || {};
-    const selected = parseSource(env.Source ?? env.source);
+    const selected = selectSources(env);
     const mark = String(env.MarkIP ?? env.mark_ip ?? "false").toLowerCase() === "true";
     const d = await collect(async (url, timeout, headers) => {
       const r = await ctx.http.get(url, { timeout, headers });
@@ -247,6 +247,7 @@ function summary(d) { return d.overall === null ? "无评分" : "参考均分 " 
 function sourceStatus(d) { return d.sources.map(s => s.name + (s.ok ? s.score === null ? " 无评分" : " " + s.score : " 不可用")).join(" · "); }
 function renderWidget(d, family) {
   const base = { type: "widget", backgroundGradient: softGradient(), padding: 12 };
+  if (!d.sources.length) return { ...base, children: [txt("IP质检", 12, "bold"), txt("未启用数据源", 10)] };
   // Lockscreen families have intentionally minimal layouts, not shrunken home cards.
   if (family === "accessoryInline") return { type: "widget", children: [txt("IP质检 · " + summary(d) + " · " + sourceStatus(d), 10)] };
   if (family === "accessoryCircular") {
