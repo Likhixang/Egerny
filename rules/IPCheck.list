@@ -1,9 +1,9 @@
 # IPCheck — IP 检测 / 质检站点统一走同一策略组
-# 覆盖: 128 个域名，按用途分组
+# 覆盖: 127 个域名，按用途分组
 
 # 脚本自身数据源（必需）
 DOMAIN-SUFFIX,ipbot.net
-DOMAIN-SUFFIX,ipx.al
+DOMAIN-SUFFIX,ipok.io
 # 多源聚合 / IP 纯净度 / 风险评分
 DOMAIN-SUFFIX,ip.net.coffee
 DOMAIN-SUFFIX,ipfinal.com
@@ -19,7 +19,6 @@ DOMAIN-SUFFIX,ip.skk.moe
 DOMAIN-SUFFIX,ip.check.place
 DOMAIN-SUFFIX,ip.fm
 DOMAIN-SUFFIX,ipcece.com
-DOMAIN-SUFFIX,ipok.io
 DOMAIN-SUFFIX,cleanip.io
 DOMAIN-SUFFIX,pingip.cn
 DOMAIN-SUFFIX,ipure.dev

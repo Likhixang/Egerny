@@ -1,5 +1,5 @@
 name: "IP 质检"
-description: "双源 IP 质检（ipbot.net + ipx.al），两个独立开关默认全开，可按需关闭；各源口径不同，均分仅供参考"
+description: "双源 IP 质检（ipbot.net + ipok.io），两个独立开关默认全开，可按需关闭；各源口径不同，均分仅供参考"
 
 compat_arguments:
   Proxy: "DIRECT"
@@ -14,8 +14,8 @@ env_schema:
     options:
       - "true"
       - "false"
-  SHOW_IPX:
-    name: ipx.al
+  SHOW_IPOK:
+    name: ipok.io
     description: "默认开启，关闭后不请求此来源"
     default_value: "true"
     options:
@@ -38,7 +38,7 @@ scriptings:
       update_interval: 300
       env:
         SHOW_IPBOT: "true"
-        SHOW_IPX: "true"
+        SHOW_IPOK: "true"
         MarkIP: "false"
 
 widgets:
@@ -51,7 +51,7 @@ rules:
       match: ipbot.net
       policy: "{{{Proxy}}}"
   - domain_suffix:
-      match: ipx.al
+      match: ipok.io
       policy: "{{{Proxy}}}"
   # 其余检测站点（保留全部网站分流，包括旧评分站点）
   - rule_set:

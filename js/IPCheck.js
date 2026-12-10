@@ -1,14 +1,14 @@
-/* IP 质检 — Surge / Loon / Egern 面板；默认双源 ipbot.net → ipx.al。
+/* IP 质检 — Surge / Loon / Egern 面板；默认双源 ipbot.net → ipok.io。
  * 仅查询所选源，最多 2 x 9s。
  * 模块总预算 20s。没有共同目标 IP 时不混合各站 self 报告。
  */
 // BEGIN SHARED: identical source / response semantics in both hosts.
-const SOURCE_IDS = ["ipbot", "ipx"];
-const SOURCE_NAMES = { ipbot: "ipbot.net", ipx: "ipx.al" };
+const SOURCE_IDS = ["ipbot", "ipok"];
+const SOURCE_NAMES = { ipbot: "ipbot.net", ipok: "ipok.io" };
 const REPORT_TIMEOUT = 9000;
 
 function selectSources(settings = {}) {
-  const keys = { ipbot: "SHOW_IPBOT", ipx: "SHOW_IPX" };
+  const keys = { ipbot: "SHOW_IPBOT", ipok: "SHOW_IPOK" };
   // 两个独立开关默认开启，仅 false 关闭对应来源。
   return SOURCE_IDS.filter(id => String(settings[keys[id]] ?? "").trim().toLowerCase() !== "false");
 }
@@ -59,22 +59,21 @@ function networkType(kind) {
 function normalize(id, d) {
   const result = { id, name: SOURCE_NAMES[id], ok: true, ip: d.ip, score: null, countryCode: "", country: "", city: "", asn: "", org: "", rows: [] };
   const add = (label, value) => result.rows.push({ label, value: String(value == null || value === "" ? "未知" : value) });
-  if (id === "ipx") {
-    result.score = numScore(d.health && d.health.score);
-    result.countryCode = d.location && d.location.country || "";
-    result.city = d.location && d.location.city || ""; result.asn = d.asn; result.org = d.org || "";
-    add("网络类型", networkType(d.type && d.type.verdict || d.health && d.health.ipType));
-    const native = d.native && d.native.verdict;
-    add("原生性", native === "native" ? "原生 IP" : native || "未知");
-    const human = d.network && d.network.humanPct;
-    add("ASN 人类流量", typeof human === "number" && Number.isFinite(human) && human >= 0 && human <= 100 ? human + "%" : "未知");
-    add("健康等级", d.health && d.health.grade);
-    const lists = d.dnsbl && d.dnsbl.supported === true && Array.isArray(d.dnsbl.list) ? d.dnsbl.list : [];
-    const checked = lists.filter(v => v && ["listed", "clean"].includes(v.status));
-    add("DNSBL", checked.length ? checked.filter(v => v.status === "listed").length + "/" + checked.length + " 命中" : "未知");
-    add("RPKI", d.routing && d.routing.rpki);
-    const cov = d.health && d.health.coverage;
-    add("情报覆盖", cov && Number.isFinite(cov.intel) && Number.isFinite(cov.intelTotal) ? cov.intel + "/" + cov.intelTotal : "未知");
+  if (id === "ipok") {
+    const geo = d.geo || {};
+    result.ip = geo.ip;
+    // IPOK 返回风险分；仅在明确可用时转换为越高越好的纯净度。
+    const risk = (typeof d.risk === "number" || typeof d.risk === "string" && d.risk.trim()) ? Number(d.risk) : NaN;
+    result.score = d.riskAssessment && d.riskAssessment.scoreAvailable === true && Number.isFinite(risk) && risk >= 0 && risk <= 100 ? numScore(100 - risk) : null;
+    result.countryCode = geo.countryCode || ""; result.country = geo.country || "";
+    result.city = geo.city || geo.region || ""; result.asn = geo.asn; result.org = geo.asName || geo.isp || "";
+    add("网络类型", networkType(d.ipType || d.usageType));
+    add("原生性", ({ native: "原生", broadcast: "广播", unknown: "未知" })[d.nativeType] || "未知");
+    add("风险参考", d.purityBand && d.purityBand.label);
+    add("评估状态", ({ current: "当前", limited: "有限", insufficient: "证据不足" })[d.riskAssessment && d.riskAssessment.status] || "未知");
+    add("风险信号", Array.isArray(d.signals) && d.signals.length ? d.signals.join(" / ") : "未知");
+    const lists = d.blocklist;
+    add("DNSBL", lists && Array.isArray(lists.listed) && lists.checked > 0 ? lists.listed.length + "/" + lists.checked + " 命中" : "未知");
   } else {
     result.score = numScore(d.score);
     // API country is a name, never an ISO2 flag code.
@@ -88,7 +87,7 @@ function normalize(id, d) {
   return result;
 }
 function reportURL(id, ip) {
-  if (id === "ipx") return "https://ipx.al/" + (ip ? encodeURIComponent(ip) + "/" : "") + "json";
+  if (id === "ipok") return "https://ipok.io/api/ip" + (ip ? "?ip=" + encodeURIComponent(ip) : "");
   return "https://api.ipbot.net/api/ip/health" + (ip ? "?ip=" + encodeURIComponent(ip) : "");
 }
 async function readReport(get, id, ip) {
@@ -97,8 +96,9 @@ async function readReport(get, id, ip) {
   let d;
   try { d = JSON.parse(r.body); } catch (e) { throw new Error("JSON 响应无效"); }
   if (!d || typeof d !== "object") throw new Error("JSON 响应无效");
-  if (!ipKey(d.ip)) throw new Error("响应缺少有效 IP");
-  if (ip && ipKey(d.ip) !== ipKey(ip)) throw new Error("返回 IP 不一致");
+  const reportedIP = id === "ipok" ? d.geo && d.geo.ip : d.ip;
+  if (!ipKey(reportedIP)) throw new Error("响应缺少有效 IP");
+  if (ip && ipKey(reportedIP) !== ipKey(ip)) throw new Error("返回 IP 不一致");
   return normalize(id, d);
 }
 async function collect(get, selected, markIP) {
@@ -138,7 +138,7 @@ function parseArg(raw) {
     const key = match ? match[1].trim().toLowerCase() : "";
     const value = match ? match[2].trim() : token;
     if (key === "markip" || !key && /^(true|false)$/i.test(value)) markIP = value.toLowerCase() === "true";
-    else if (["show_ipbot", "show_ipx"].includes(key)) settings[key.toUpperCase()] = value;
+    else if (["show_ipbot", "show_ipok"].includes(key)) settings[key.toUpperCase()] = value;
   }
   return { markIP, source: selectSources(settings) };
 }
