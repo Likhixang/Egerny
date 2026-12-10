@@ -3,8 +3,10 @@
 
 # 脚本自身数据源（必需）
 DOMAIN-SUFFIX,ip.net.coffee
-DOMAIN-SUFFIX,ipfinal.com
+DOMAIN-SUFFIX,ipx.al
+DOMAIN-SUFFIX,ipbot.net
 # 多源聚合 / IP 纯净度 / 风险评分
+DOMAIN-SUFFIX,ipfinal.com
 DOMAIN-SUFFIX,ippure.com
 DOMAIN-SUFFIX,iptoushi.com
 DOMAIN-SUFFIX,ipcheck.ing
@@ -23,7 +25,6 @@ DOMAIN-SUFFIX,pingip.cn
 DOMAIN-SUFFIX,ipure.dev
 DOMAIN-SUFFIX,ckip.net
 DOMAIN-SUFFIX,ipip.la
-DOMAIN-SUFFIX,ipx.al
 DOMAIN-SUFFIX,iprisk.top
 DOMAIN-SUFFIX,ipdidi.com
 DOMAIN-SUFFIX,ip99.com
@@ -55,7 +56,6 @@ DOMAIN-SUFFIX,myip.la
 DOMAIN-SUFFIX,ip.cx
 DOMAIN-SUFFIX,008ip.com
 DOMAIN-SUFFIX,ip.huzhihui.com
-DOMAIN-SUFFIX,ipbot.net
 # 国际 echo / What is my IP
 DOMAIN-SUFFIX,ipify.org
 DOMAIN-SUFFIX,ifconfig.me
