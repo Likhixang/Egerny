@@ -1,5 +1,5 @@
 name: "IP 质检"
-description: "三源 IP 质检（Net.Coffee + ipbot.net + ipx.al），三个独立开关默认全开，可按需关闭；各源口径不同，均分仅供参考"
+description: "双源 IP 质检（ipbot.net + ipx.al），两个独立开关默认全开，可按需关闭；各源口径不同，均分仅供参考"
 
 compat_arguments:
   Proxy: "DIRECT"
@@ -7,13 +7,6 @@ compat_arguments_desc: |
   Proxy: 检测请求走的策略组，默认 DIRECT
 
 env_schema:
-  SHOW_NETCOFFEE:
-    name: Net.Coffee
-    description: "默认开启，关闭后不请求此来源"
-    default_value: "true"
-    options:
-      - "true"
-      - "false"
   SHOW_IPBOT:
     name: ipbot.net
     description: "默认开启，关闭后不请求此来源"
@@ -40,11 +33,10 @@ scriptings:
   - generic:
       name: IPCheck
       script_url: https://raw.githubusercontent.com/Likhixang/Egerny/main/js/IPCheck-widget.js
-      # 含 NC：trace 6s + 并发报告 9s；其余：最多两个串行请求 9s + 9s
+      # 最多两个串行请求 9s + 9s，预留 2s 宿主开销
       timeout: 20
       update_interval: 300
       env:
-        SHOW_NETCOFFEE: "true"
         SHOW_IPBOT: "true"
         SHOW_IPX: "true"
         MarkIP: "false"
@@ -56,13 +48,10 @@ widgets:
 rules:
   # 脚本自身数据源：内联兜底，规则集未就绪时仍走选定策略
   - domain_suffix:
-      match: ip.net.coffee
+      match: ipbot.net
       policy: "{{{Proxy}}}"
   - domain_suffix:
       match: ipx.al
-      policy: "{{{Proxy}}}"
-  - domain_suffix:
-      match: ipbot.net
       policy: "{{{Proxy}}}"
   # 其余检测站点（保留全部网站分流，包括旧评分站点）
   - rule_set:

@@ -1,17 +1,15 @@
-/* IP 质检 — Surge / Loon / Egern 面板；默认三源。
- * 仅查询所选源。含 NC：trace 6s + 并发报告 9s；其余：最多 2 x 9s。
+/* IP 质检 — Surge / Loon / Egern 面板；默认双源 ipbot.net → ipx.al。
+ * 仅查询所选源，最多 2 x 9s。
  * 模块总预算 20s。没有共同目标 IP 时不混合各站 self 报告。
  */
 // BEGIN SHARED: identical source / response semantics in both hosts.
-const NC_BASE = "https://ip.net.coffee";
-const SOURCE_IDS = ["nc", "ipbot", "ipx"];
-const SOURCE_NAMES = { nc: "Net.Coffee", ipbot: "ipbot.net", ipx: "ipx.al" };
-const TRACE_TIMEOUT = 6000;
+const SOURCE_IDS = ["ipbot", "ipx"];
+const SOURCE_NAMES = { ipbot: "ipbot.net", ipx: "ipx.al" };
 const REPORT_TIMEOUT = 9000;
 
 function selectSources(settings = {}) {
-  const keys = { nc: "SHOW_NETCOFFEE", ipbot: "SHOW_IPBOT", ipx: "SHOW_IPX" };
-  // 三个独立开关默认开启，仅 false 关闭对应来源。
+  const keys = { ipbot: "SHOW_IPBOT", ipx: "SHOW_IPX" };
+  // 两个独立开关默认开启，仅 false 关闭对应来源。
   return SOURCE_IDS.filter(id => String(settings[keys[id]] ?? "").trim().toLowerCase() !== "false");
 }
 function numScore(value) {
@@ -58,22 +56,10 @@ function tri(value) { return value === true ? "命中" : value === false ? "未�
 function networkType(kind) {
   return ({ hosting: "机房 IP", datacenter: "机房 IP", residential: "住宅 IP", mobile: "移动网络", business: "企业网络", isp: "ISP 网络" })[kind] || kind || "类型未知";
 }
-function abuserZh(level) {
-  return ({ "very low": "极低", low: "低", elevated: "偏高", high: "高" })[String(level).toLowerCase()] || level || "未知";
-}
 function normalize(id, d) {
   const result = { id, name: SOURCE_NAMES[id], ok: true, ip: d.ip, score: null, countryCode: "", country: "", city: "", asn: "", org: "", rows: [] };
   const add = (label, value) => result.rows.push({ label, value: String(value == null || value === "" ? "未知" : value) });
-  if (id === "nc") {
-    result.score = numScore(d.trust_score);
-    result.countryCode = d.countryCode || ""; result.country = d.country || "";
-    result.city = d.city || d.region || ""; result.asn = d.asn; result.org = d.asOrganization || "";
-    add("网络类型", d.isResidential === true ? "住宅 IP" : d.is_datacenter === true ? "机房 IP" : "类型未知");
-    add("滥用等级", abuserZh((String(d.abuser_score || "").match(/\(([^)]+)\)/) || [])[1]));
-    add("AI 判定", d.ai_verdict && d.ai_verdict.label);
-    add("RPKI", d.rpki_status);
-    for (const [key, label] of [["is_proxy", "代理"], ["is_vpn", "VPN"], ["is_tor", "Tor"], ["is_abuser", "滥用"], ["is_crawler", "爬虫"]]) add(label, tri(d[key]));
-  } else if (id === "ipx") {
+  if (id === "ipx") {
     result.score = numScore(d.health && d.health.score);
     result.countryCode = d.location && d.location.country || "";
     result.city = d.location && d.location.city || ""; result.asn = d.asn; result.org = d.org || "";
@@ -102,40 +88,27 @@ function normalize(id, d) {
   return result;
 }
 function reportURL(id, ip) {
-  if (id === "nc") return NC_BASE + "/api/iprisk/" + encodeURIComponent(ip);
   if (id === "ipx") return "https://ipx.al/" + (ip ? encodeURIComponent(ip) + "/" : "") + "json";
   return "https://api.ipbot.net/api/ip/health" + (ip ? "?ip=" + encodeURIComponent(ip) : "");
 }
 async function readReport(get, id, ip) {
   const headers = { accept: "application/json" };
-  if (id === "nc") headers.referer = NC_BASE + "/ip/" + ip;
   const r = await get(reportURL(id, ip), REPORT_TIMEOUT, headers);
   let d;
   try { d = JSON.parse(r.body); } catch (e) { throw new Error("JSON 响应无效"); }
   if (!d || typeof d !== "object") throw new Error("JSON 响应无效");
-  if (id !== "nc") {
-    if (!ipKey(d.ip)) throw new Error("响应缺少有效 IP");
-    if (ip && ipKey(d.ip) !== ipKey(ip)) throw new Error("返回 IP 不一致");
-  }
+  if (!ipKey(d.ip)) throw new Error("响应缺少有效 IP");
+  if (ip && ipKey(d.ip) !== ipKey(ip)) throw new Error("返回 IP 不一致");
   return normalize(id, d);
 }
 async function collect(get, selected, markIP) {
   let ip = "";
   const seeded = {};
-  if (selected.includes("nc")) {
-    try {
-      const r = await get(NC_BASE + "/cdn-cgi/trace", TRACE_TIMEOUT, {});
-      const line = r.body.split(/\r?\n/).find(l => l.startsWith("ip="));
-      ip = line ? line.slice(3).trim() : "";
-      if (!ipKey(ip)) ip = "";
-    } catch (e) { ip = ""; }
-  } else {
-    // Only selected sites are contacted. First successful self report sets the common target.
-    // Failed seed is kept as a visible failure; no unbounded retries (max 2 x 9s).
-    for (const id of selected) {
-      try { seeded[id] = await readReport(get, id, ""); ip = seeded[id].ip; break; }
-      catch (e) { seeded[id] = failed(id, e); }
-    }
+  // Only selected sites are contacted. First successful self report sets the common target.
+  // Failed seed is kept as a visible failure; no retries (max 2 x 9s).
+  for (const id of selected) {
+    try { seeded[id] = await readReport(get, id, ""); ip = seeded[id].ip; break; }
+    catch (e) { seeded[id] = failed(id, e); }
   }
   const sources = await Promise.all(selected.map(async id => {
     if (seeded[id]) return seeded[id];
@@ -165,7 +138,7 @@ function parseArg(raw) {
     const key = match ? match[1].trim().toLowerCase() : "";
     const value = match ? match[2].trim() : token;
     if (key === "markip" || !key && /^(true|false)$/i.test(value)) markIP = value.toLowerCase() === "true";
-    else if (["show_netcoffee", "show_ipx", "show_ipbot"].includes(key)) settings[key.toUpperCase()] = value;
+    else if (["show_ipbot", "show_ipx"].includes(key)) settings[key.toUpperCase()] = value;
   }
   return { markIP, source: selectSources(settings) };
 }

@@ -2,10 +2,10 @@
 # 覆盖: 128 个域名，按用途分组
 
 # 脚本自身数据源（必需）
-DOMAIN-SUFFIX,ip.net.coffee
-DOMAIN-SUFFIX,ipx.al
 DOMAIN-SUFFIX,ipbot.net
+DOMAIN-SUFFIX,ipx.al
 # 多源聚合 / IP 纯净度 / 风险评分
+DOMAIN-SUFFIX,ip.net.coffee
 DOMAIN-SUFFIX,ipfinal.com
 DOMAIN-SUFFIX,ippure.com
 DOMAIN-SUFFIX,iptoushi.com
