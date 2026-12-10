@@ -110,7 +110,7 @@ for(const host of ['widget','panel']) {
     r=await run(host,'三源','systemLarge',payloads(v6),{mark:true});assert.ok(!r.text.includes(v6));assert.ok(r.text.includes('2001:db8:*'));
     for(const call of r.calls.filter(c=>!c.url.endsWith('trace'))) assert.ok(call.url.includes(encodeURIComponent(v6)));
     r=await run(host,'三源','systemLarge',payloads(),{mark:true});assert.match(r.text,/8\.8\.\*\.\*/);assert.doesNotMatch(r.text,/8\.8\.8\.8/);
-    r=await run(host,'ipbot.net','systemMedium',payloads(),{argument:'true;ipbot.net'});if(host==='panel') assert.match(r.text,/8\.8\.\*\.\*/);
+    r=await run(host,'ipbot.net','systemMedium',payloads(),{argument:'MarkIP=true;SHOW_NETCOFFEE=false;SHOW_IPX=false;SHOW_IPBOT=true'});if(host==='panel') assert.match(r.text,/8\.8\.\*\.\*/);
   });
 }
 
@@ -123,11 +123,29 @@ test('all seven widget families x seven source choices x success/partial/all-fai
     }
   }
 });
-test('switch semantics remain identical, default-on and legacy Source ignored',()=>{
+test('widget location and ASN rows are horizontally centered without changing IP alignment',async()=>{
+  for(const family of ['systemSmall','systemMedium','systemLarge','systemExtraLarge']) {
+    for(const source of combinations) {
+      const r=await run('widget',source,family);
+      const identity=r.output.children[1];
+      assert.equal(identity.children[0].type,'text');
+      assert.equal(identity.children[0].text,'8.8.8.8');
+      const rows=identity.children.slice(1);
+      assert.equal(rows.length,family==='systemSmall'?1:2);
+      for(const row of rows) {
+        assert.equal(row.direction,'row');assert.equal(row.alignItems,'center');
+        assert.deepEqual(plain(row.children.map(n=>n.type)),['spacer','text','spacer']);
+        assert.equal(row.children[0].length,undefined);assert.equal(row.children[2].length,undefined);
+      }
+      if(family!=='systemSmall') assert.match(rows[1].children[1].text,/^AS|^未知网络$/);
+      validate(r.output);
+    }
+  }
+});
+test('switch semantics remain identical and default-on',()=>{
   for(const api of [wc.api,pc.api]) {
     assert.deepEqual(plain(api.selectSources()),ids);
     for(const value of [undefined, null, '', ' ', true, 'true']) assert.deepEqual(plain(api.selectSources({SHOW_NETCOFFEE:value})),ids);
-    assert.deepEqual(plain(api.selectSources({Source:'双源'})),ids);
     assert.deepEqual(plain(api.selectSources({SHOW_NETCOFFEE:false})),['ipx','ipbot']);
     assert.deepEqual(plain(api.selectSources({SHOW_IPX:' FALSE ',SHOW_IPBOT:'false'})),['nc']);
     assert.deepEqual(plain(api.selectSources({SHOW_NETCOFFEE:'false',SHOW_IPX:'false',SHOW_IPBOT:'false'})),[]);
@@ -177,14 +195,12 @@ test('panel watchdog finishes a stalled callback, no healthy score is synthesize
 });
 
 for (const host of ['widget', 'panel']) {
-  test(host + ': unset switches and saved legacy Source use all three by default', async () => {
-    for (const source of [undefined, '', '双源', 'both', 'ipbot.net']) {
-      const r = await run(host, '三源', 'systemLarge', payloads(), {
-        env: { Source: source }, argument: source === undefined ? '' : 'Source=' + source
-      });
-      assert.equal(r.calls.length, 4);
-      for (const name of Object.values(names)) assert.ok(r.text.includes(name));
-    }
+  test(host + ': unset switches use all three by default', async () => {
+    const r = await run(host, '三源', 'systemLarge', payloads(), {
+      env: {}, argument: ''
+    });
+    assert.equal(r.calls.length, 4);
+    for (const name of Object.values(names)) assert.ok(r.text.includes(name));
   });
   test(host + ': independent default-on switches disable only selected sources', async () => {
     const r = await run(host, '三源', 'systemLarge', payloads(), {

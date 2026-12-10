@@ -11,7 +11,7 @@ const REPORT_TIMEOUT = 9000;
 
 function selectSources(settings = {}) {
   const keys = { nc: "SHOW_NETCOFFEE", ipx: "SHOW_IPX", ipbot: "SHOW_IPBOT" };
-  // 未设置或留空时默认开启；不再读取旧版 Source，避免保存值阻断升级。
+  // 三个独立开关默认开启，仅 false 关闭对应来源。
   return SOURCE_IDS.filter(id => String(settings[keys[id]] ?? "").trim().toLowerCase() !== "false");
 }
 function numScore(value) {

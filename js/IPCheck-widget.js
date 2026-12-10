@@ -12,7 +12,7 @@ const REPORT_TIMEOUT = 9000;
 
 function selectSources(settings = {}) {
   const keys = { nc: "SHOW_NETCOFFEE", ipx: "SHOW_IPX", ipbot: "SHOW_IPBOT" };
-  // 未设置或留空时默认开启；不再读取旧版 Source，避免保存值阻断升级。
+  // 三个独立开关默认开启，仅 false 关闭对应来源。
   return SOURCE_IDS.filter(id => String(settings[keys[id]] ?? "").trim().toLowerCase() !== "false");
 }
 function numScore(value) {
@@ -267,8 +267,8 @@ function renderWidget(d, family) {
     txt("IP质检", 12, "semibold"), { type: "spacer" }, txt(summary(d), small ? 9 : 10, "bold", scoreColor(d.overall))], { gap: 4, alignItems: "center" });
   const identity = stack("column", [
     txt(d.displayIP, d.ipv6 ? small ? 12 : 15 : small ? 15 : 18, "bold"),
-    txt(d.location + (small ? "" : " · " + (d.ipv6 ? "IPv6" : "IP")), 10, "medium", C.textSecondary),
-    ...(!small ? [txt(d.network, 9, "medium", C.textTertiary)] : [])
+    stack("row", [{ type: "spacer" }, txt(d.location + (small ? "" : " · " + (d.ipv6 ? "IPv6" : "IP")), 10, "medium", C.textSecondary), { type: "spacer" }], { alignItems: "center" }),
+    ...(!small ? [stack("row", [{ type: "spacer" }, txt(d.network, 9, "medium", C.textTertiary), { type: "spacer" }], { alignItems: "center" })] : [])
   ], { gap: 2 });
   if (small) return { ...base, padding: 10, gap: 5, children: [header, identity,
     card(d.sources.map(s => sourceRow(s, true)), { padding: [5, 6], gap: 3 }),
