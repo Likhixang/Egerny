@@ -1,5 +1,5 @@
 name: "IP 质检"
-description: "三源 IP 质检（Net.Coffee + ipx.al + ipbot.net），三个独立开关默认全开，可按需关闭；各源口径不同，均分仅供参考"
+description: "三源 IP 质检（Net.Coffee + ipbot.net + ipx.al），三个独立开关默认全开，可按需关闭；各源口径不同，均分仅供参考"
 
 compat_arguments:
   Proxy: "DIRECT"
@@ -14,15 +14,15 @@ env_schema:
     options:
       - "true"
       - "false"
-  SHOW_IPX:
-    name: ipx.al
+  SHOW_IPBOT:
+    name: ipbot.net
     description: "默认开启，关闭后不请求此来源"
     default_value: "true"
     options:
       - "true"
       - "false"
-  SHOW_IPBOT:
-    name: ipbot.net
+  SHOW_IPX:
+    name: ipx.al
     description: "默认开启，关闭后不请求此来源"
     default_value: "true"
     options:
@@ -45,8 +45,8 @@ scriptings:
       update_interval: 300
       env:
         SHOW_NETCOFFEE: "true"
-        SHOW_IPX: "true"
         SHOW_IPBOT: "true"
+        SHOW_IPX: "true"
         MarkIP: "false"
 
 widgets:

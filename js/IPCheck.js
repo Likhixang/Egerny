@@ -4,13 +4,13 @@
  */
 // BEGIN SHARED: identical source / response semantics in both hosts.
 const NC_BASE = "https://ip.net.coffee";
-const SOURCE_IDS = ["nc", "ipx", "ipbot"];
-const SOURCE_NAMES = { nc: "Net.Coffee", ipx: "ipx.al", ipbot: "ipbot.net" };
+const SOURCE_IDS = ["nc", "ipbot", "ipx"];
+const SOURCE_NAMES = { nc: "Net.Coffee", ipbot: "ipbot.net", ipx: "ipx.al" };
 const TRACE_TIMEOUT = 6000;
 const REPORT_TIMEOUT = 9000;
 
 function selectSources(settings = {}) {
-  const keys = { nc: "SHOW_NETCOFFEE", ipx: "SHOW_IPX", ipbot: "SHOW_IPBOT" };
+  const keys = { nc: "SHOW_NETCOFFEE", ipbot: "SHOW_IPBOT", ipx: "SHOW_IPX" };
   // 三个独立开关默认开启，仅 false 关闭对应来源。
   return SOURCE_IDS.filter(id => String(settings[keys[id]] ?? "").trim().toLowerCase() !== "false");
 }

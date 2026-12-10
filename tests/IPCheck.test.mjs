@@ -13,10 +13,10 @@ const pc = vm.createContext({ console, $argument:'', $httpClient:{get(_o,cb){ cb
 vm.runInContext(panelSource + expose, pc);
 const plain = v => JSON.parse(JSON.stringify(v));
 const clone = v => structuredClone(v);
-const ids = ['nc','ipx','ipbot'];
-const names = {nc:'Net.Coffee',ipx:'ipx.al',ipbot:'ipbot.net'};
+const ids = ['nc','ipbot','ipx'];
+const names = {nc:'Net.Coffee',ipbot:'ipbot.net',ipx:'ipx.al'};
 const combinations = ['三源','Net.Coffee','ipx.al','ipbot.net','Net.Coffee + ipx.al','Net.Coffee + ipbot.net','ipx.al + ipbot.net'];
-const sourceKeys = {nc:'SHOW_NETCOFFEE',ipx:'SHOW_IPX',ipbot:'SHOW_IPBOT'};
+const sourceKeys = {nc:'SHOW_NETCOFFEE',ipbot:'SHOW_IPBOT',ipx:'SHOW_IPX'};
 const sourceSettings = source => Object.fromEntries(ids.map(id => [sourceKeys[id], String(source === '三源' || source.split(' + ').includes(names[id]))]));
 const families = ['systemSmall','systemMedium','systemLarge','systemExtraLarge','accessoryCircular','accessoryRectangular','accessoryInline'];
 const flatten = n => [n.text || '',n.src?.startsWith('data:image/svg') ? n.src : '',...(n.children || []).map(flatten)].join(' ');
@@ -76,6 +76,9 @@ for(const host of ['widget','panel']) {
       const selected=ids.filter(id=>sourceSettings(selection)[sourceKeys[id]]==='true');
       const r=await run(host,selection);
       if(host==='widget') validate(r.output);
+      const displayed=host==='widget' ? plain(r.output.children[2].children.map(card=>card.children[0].text))
+        : r.text.split('\n').filter(line=>selected.some(id=>line.startsWith(names[id]+'：'))).map(line=>line.split('：')[0]);
+      assert.deepEqual(displayed,selected.map(id=>names[id]));
       for(const call of r.calls) {
         const domain=new URL(call.url).hostname;
         const id=domain==='ip.net.coffee'?'nc':domain==='ipx.al'?'ipx':'ipbot';
@@ -142,11 +145,35 @@ test('widget location and ASN rows are horizontally centered without changing IP
     }
   }
 });
+test('large widgets share one aligned footer row with no separate status card',async()=>{
+  for(const family of ['systemLarge','systemExtraLarge']) for(const source of combinations) {
+    const selected=ids.filter(id=>sourceSettings(source)[sourceKeys[id]]==='true');
+    for(const fail of [[],['nc'],ids]) {
+      const r=await run('widget',source,family,payloads(),{fail});
+      assert.equal(r.output.children.length,4);
+      const cards=r.output.children[2];
+      assert.deepEqual(plain(cards.children.map(card=>card.children[0].text)),selected.map(id=>names[id]));
+      const footer=r.output.children[3];
+      assert.equal(footer.type,'stack');assert.equal(footer.direction,'row');assert.equal(footer.alignItems,'center');
+      assert.equal(footer.children.length,2);assert.equal(footer.backgroundColor,undefined);
+      const [left,right]=footer.children;
+      assert.equal(left.type,'text');assert.equal(right.type,'text');assert.equal(left.flex,1);
+      assert.equal(left.font.size,9);assert.equal(right.font.size,9);
+      assert.equal(left.font.weight,right.font.weight);assert.deepEqual(plain(left.textColor),plain(right.textColor));
+      assert.equal(left.maxLines,1);assert.equal(right.maxLines,1);
+      const failed=selected.filter(id=>fail.includes(id)).length;
+      const state=failed===selected.length?'所有数据源不可用':failed?'部分数据源不可用':'响应正常';
+      assert.equal(right.text,state+' · 口径不同，仅供参考');
+      assert.doesNotMatch(r.text,/源有评分/);
+      validate(r.output);
+    }
+  }
+});
 test('switch semantics remain identical and default-on',()=>{
   for(const api of [wc.api,pc.api]) {
     assert.deepEqual(plain(api.selectSources()),ids);
     for(const value of [undefined, null, '', ' ', true, 'true']) assert.deepEqual(plain(api.selectSources({SHOW_NETCOFFEE:value})),ids);
-    assert.deepEqual(plain(api.selectSources({SHOW_NETCOFFEE:false})),['ipx','ipbot']);
+    assert.deepEqual(plain(api.selectSources({SHOW_NETCOFFEE:false})),['ipbot','ipx']);
     assert.deepEqual(plain(api.selectSources({SHOW_IPX:' FALSE ',SHOW_IPBOT:'false'})),['nc']);
     assert.deepEqual(plain(api.selectSources({SHOW_NETCOFFEE:'false',SHOW_IPX:'false',SHOW_IPBOT:'false'})),[]);
     for(const value of [null,undefined,'',' ',NaN,Infinity,true,'garbage']) assert.equal(api.numScore(value),null);
@@ -168,6 +195,10 @@ test('modules expose independent default-on switches, matching timeouts/raw URLs
     assert.match(yaml,new RegExp(key+':[\\s\\S]*?default_value: \"true\"'));
     assert.ok(yaml.includes(key+': \"true\"'));
     assert.ok(sg.includes(key+':true'));assert.ok(sg.includes(key+'={{{'+key+'}}}'));
+  }
+  for(const config of [yaml,sg]) {
+    const positions=Object.values(sourceKeys).map(key=>config.indexOf(key));
+    assert.ok(positions[0]<positions[1] && positions[1]<positions[2]);
   }
   assert.doesNotMatch(yaml,/\bSource:/);assert.doesNotMatch(sg,/Source:/);
   assert.match(yaml,/timeout: 20/);assert.match(sg,/timeout=20/);
