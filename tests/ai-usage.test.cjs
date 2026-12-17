@@ -304,69 +304,92 @@ test('全7尺寸真实指标/空数据/失败/缓存/打码状态返回合法原
   }
 });
 
-test('主屏和矩形锁屏标题是左侧首个元素，圆形锁屏则明确居中', async () => {
-  const snapshot = { accounts: [{ name: '主账号', status: 'ready', metrics: [] }] };
-  const meta = { title: 'CLIProxyAPI' };
-  for (const widgetFamily of ['systemSmall', 'systemMedium', 'systemLarge', 'systemExtraLarge', 'accessoryRectangular']) {
-    const widget = api.renderUsageWidget({ widgetFamily }, snapshot, meta, {});
-    const header = widgetFamily === 'accessoryRectangular' ? widget.children[0].children[0] : widget.children[0];
-    const title = header.children[0];
-    assert.equal(header.direction, 'row');
-    assert.equal(header.padding, undefined);
-    assert.equal(title.type, 'text');
-    assert.equal(title.text, 'CLIProxyAPI');
-    assert.equal(title.textAlign, 'left');
-    assert.doesNotMatch(flattenText(widget), /CONTROL DECK|ACCOUNTS|LIVE/);
+const ipSource = fs.readFileSync(path.join(__dirname, '../js/IPCheck-widget.js'), 'utf8');
+const ipContext = vm.createContext({});
+vm.runInContext(ipSource.replace('export default async function (ctx)', 'async function main(ctx)') +
+  '\nglobalThis.renderIPCheck = renderWidget;', ipContext);
+const ipReport = {
+  sources: [{ name: 'ipbot.net', ok: true, score: 90, rows: [] }, { name: 'ipok.io', ok: true, score: 80, rows: [] }],
+  overall: 85, displayIP: '192.0.2.1', location: '测试位置', network: '测试网络', state: '响应正常',
+};
+const account = { name: '主账号', status: 'ready', metrics: [{ label: '周配额', kind: 'percent', remaining: 0.5 }] };
+const provider = { title: 'CLIProxyAPI' };
+
+function surface(node) {
+  const { backgroundColor, borderColor, borderWidth, borderRadius, padding, gap, direction, alignItems } = node;
+  return plain({ backgroundColor, borderColor, borderWidth, borderRadius, padding, gap, direction, alignItems });
+}
+
+test('主屏 AI Usage 与 IPCheck 使用同一套底色、边距、标题和卡片规格', () => {
+  for (const widgetFamily of ['systemSmall', 'systemMedium', 'systemLarge', 'systemExtraLarge']) {
+    const ip = ipContext.renderIPCheck(ipReport, widgetFamily);
+    const usage = api.renderUsageWidget({ widgetFamily }, { accounts: [account], lastUpdated: Date.now() }, provider, {});
+    assert.deepEqual(plain(usage.backgroundGradient), plain(ip.backgroundGradient));
+    assert.deepEqual(plain(usage.padding), plain(ip.padding));
+    assert.equal(usage.gap, ip.gap);
+    const [heading, summary, cards, footer] = usage.children;
+    const [ipHeading, ipSummary, ipCards] = ip.children;
+    assert.deepEqual(surface(heading), surface(ipHeading));
+    assert.deepEqual(plain(heading.children[1].font), plain(ipHeading.children[1].font));
+    assert.deepEqual(plain(heading.children[1].textColor), plain(ipHeading.children[1].textColor));
+    assert.equal(heading.children[1].text, 'AI USAGE');
+    assert.equal(heading.children[1].textAlign, 'left');
+    assert.equal(heading.children[2].type, 'spacer');
+    assert.match(flattenText(summary), /CLIProxyAPI/);
+    if (widgetFamily === 'systemSmall') assert.deepEqual(surface(cards), { ...surface(ipCards), alignItems: 'start' });
+    else {
+      assert.deepEqual(surface(summary), { ...surface(ipSummary), alignItems: 'center' });
+      assert.deepEqual(surface(cards.children[0]), { ...surface(ipCards.children[0]), alignItems: 'start' });
+    }
+    assert.match(flattenText(footer), /更新于/);
+    assert.doesNotMatch(flattenText(usage), /CONTROL DECK/);
   }
-  const configuredBrand = await api.main(makeContext({ PROVIDER: 'CLIProxyAPI' }));
-  const [title, logo] = configuredBrand.children[0].children;
-  assert.equal(title.text, 'CLIProxyAPI');
-  assert.equal(title.textAlign, 'left');
-  assert.equal(logo.type, 'image');
-  const circle = api.renderUsageWidget({ widgetFamily: 'accessoryCircular' }, snapshot, meta, {});
-  assert.equal(circle.children[0].alignItems, 'center');
-  for (const text of circle.children[0].children) assert.equal(text.textAlign, 'center');
 });
 
-test('systemMedium uses two left-aligned account rows and separates current values', () => {
-  const accounts = [
-    { name: '主账号', status: 'ready', metrics: [{ label: '周配额', kind: 'percent', remaining: 0.5 }] },
-    { name: '次账号', status: 'ready', metrics: [{ label: '余额', kind: 'balance', remaining: 12, currency: 'USD' }] },
-    { name: '附加账号', status: 'ready', metrics: [] },
-  ];
-  const widget = api.renderUsageWidget({ widgetFamily: 'systemMedium' }, { accounts }, { title: 'Test' }, {});
-  const ledger = widget.children[1];
-  assert.equal(ledger.direction, 'column');
-  assert.equal(ledger.alignItems, 'start');
-  const [first, rule, second] = ledger.children;
-  assert.equal(rule.height, 1);
-  for (const [index, row] of [first, second].entries()) {
-    assert.equal(row.children[0].children[0].text, accounts[index].name);
-    assert.equal(row.children[0].children[0].textAlign, 'left');
-    assert.equal(row.children[1].children[0].textAlign, 'right');
-  }
-  assert.match(flattenText(widget), /50%.*USD 12.*另有 1 个账号/);
+test('中号保留左右卡片及原始单位，隐藏的账号计数在页脚', () => {
+  const second = { name: '次账号', status: 'ready', metrics: [{ label: '余额', kind: 'balance', remaining: 12, currency: 'USD' }] };
+  const widget = api.renderUsageWidget({ widgetFamily: 'systemMedium' },
+    { accounts: [account, second, { name: '附加账号' }] }, provider, {});
+  const cards = widget.children[2];
+  assert.equal(cards.direction, 'row');
+  assert.equal(cards.children.length, 2);
+  assert.match(flattenText(cards.children[0]), /主账号.*50%/);
+  assert.match(flattenText(cards.children[1]), /次账号.*USD 12/);
+  assert.match(flattenText(widget.children[3]), /另有 1 个账号/);
   assert.doesNotMatch(flattenText(widget), /附加账号/);
 });
 
-test('systemSmall uses one account as a prominent quota hero without inventing a balance', () => {
-  const metric={label:'7D 配额',kind:'percent',remaining:0.25,resetAt:Date.now()+3600000};
-  const snapshot={accounts:[{name:'Codex 主账号',status:'ready',metrics:[metric,{label:'未知配额',kind:'percent',remaining:null}]}],lastUpdated:Date.now()};
-  const widget=api.renderUsageWidget({widgetFamily:'systemSmall'},snapshot,{title:'CLIProxyAPI'},{});
-  const account=widget.children[1];
-  assert.equal(account.type,'stack');
-  assert.match(flattenText(account),/Codex 主账号/);
-  assert.match(flattenText(account),/7D 配额/);
-  assert.match(flattenText(account),/25%/);
-  assert.ok((account.children||[]).some(node=>node.type==='stack' && node.children?.some(child=>child.flex===0.25)));
-  assert.match(flattenText(account),/另有 1 项指标/);
+test('圆形锁屏只有已知百分比使用圆环，余额与未知值保留文本', () => {
+  const draw = metric => api.renderUsageWidget({ widgetFamily: 'accessoryCircular' },
+    { accounts: [{ ...account, metrics: [metric] }] }, provider, {}).children[0];
+  const ring = draw(account.metrics[0]);
+  assert.equal(ring.alignItems, 'center');
+  assert.equal(ring.children[0].width, ipContext.renderIPCheck(ipReport, 'accessoryCircular').children[0].width);
+  assert.match(ring.children[0].src, />50%<\/text>/);
+  assert.doesNotMatch(draw({ ...account.metrics[0], remaining: 0 }).children[0].src, /stroke-dasharray/);
+  assert.match(draw({ ...account.metrics[0], remaining: 0.0001 }).children[0].src, /&lt;0.1%/);
+  for (const [metric, value] of [
+    [{ label: '余额', kind: 'balance', remaining: 0, currency: 'USD' }, 'USD 0'],
+    [{ ...account.metrics[0], remaining: null }, '—'],
+  ]) {
+    const node = draw(metric).children[0];
+    assert.equal(node.type, 'text');
+    assert.equal(node.text, value);
+    assert.equal(node.textAlign, 'center');
+  }
+});
 
-  const unknown=api.renderUsageWidget({widgetFamily:'systemSmall'},
-    {accounts:[{name:'Codex 主账号',status:'ready',metrics:[{label:'余额',kind:'balance',remaining:null}]}]},
-    {title:'CLIProxyAPI'},{});
-  assert.match(flattenText(unknown.children[1]),/余额/);
-  assert.match(flattenText(unknown.children[1]),/—/);
-  assert.doesNotMatch(flattenText(unknown.children[1]),/100%/);
+test('小号首屏突出主配额，次要指标放在紧凑卡片内', () => {
+  const metrics = [{ ...account.metrics[0], remaining: 0.25 },
+    { label: '余额', kind: 'balance', remaining: 0, currency: 'USD' }, { label: '未知配额', kind: 'percent', remaining: null }];
+  const widget = api.renderUsageWidget({ widgetFamily: 'systemSmall' },
+    { accounts: [{ ...account, metrics }] }, provider, {});
+  assert.match(flattenText(widget.children[1]), /25%.*周配额.*主账号/);
+  assert.match(flattenText(widget.children[2]), /账号状态.*余额.*USD 0.*[+]1 项/);
+  const unknown = api.renderUsageWidget({ widgetFamily: 'systemSmall' },
+    { accounts: [{ ...account, metrics: [metrics[2]] }] }, provider, {});
+  assert.match(flattenText(unknown.children[1]), /—.*未知配额/);
+  assert.doesNotMatch(flattenText(unknown), /100%/);
 });
 
 test('未知配额不出现100%，停用/过期账号不会显示绿色可用', () => {
