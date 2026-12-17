@@ -132,52 +132,29 @@ function failed(id, e) { return { id, name: SOURCE_NAMES[id], ok: false, score: 
 // END SHARED
 
 const C = {
-  textPrimary: { light: "#151515", dark: "#FFFFFF" },
-  textSecondary: { light: "#6E6E73", dark: "#98989D" },
-  textTertiary: { light: "#8E8E93", dark: "#636366" },
-
-  widgetBg: { light: "#FFFFFF", dark: "#151515" },
-  cardBg: { light: "rgba(255,255,255,0.65)", dark: "rgba(255,255,255,0.08)" },
-  cardBorder: { light: "rgba(0,0,0,0.07)", dark: "rgba(255,255,255,0.10)" },
-  pillBg: { light: "rgba(0,0,0,0.05)", dark: "rgba(255,255,255,0.10)" }
+  textPrimary: { light: "#101B2B", dark: "#F4F8FF" },
+  textSecondary: { light: "#53657B", dark: "#A5B5CA" },
+  textTertiary: { light: "#718197", dark: "#7E91AA" },
+  widgetBg: { light: "#F3F7FC", dark: "#071321" },
+  cardBg: { light: "rgba(255,255,255,0.84)", dark: "rgba(18,37,58,0.88)" },
+  cardBorder: { light: "rgba(47,91,138,0.13)", dark: "rgba(147,194,244,0.13)" },
+  pillBg: { light: "rgba(36,105,177,0.09)", dark: "rgba(100,173,255,0.13)" },
+  accent: { light: "#1769C2", dark: "#73B7FF" },
+  good: { light: "#16794A", dark: "#5ED99A" },
+  warn: { light: "#A86107", dark: "#FFC166" },
 };
 
-// Shared cool-neutral backdrop; source ratings and health signals carry the accent color.
-const GRAD_HUE = 220;
-
-function gradHsl(h, s, l) {
-  const hue = ((h % 360) + 360) % 360;
-  const amp = (s / 100) * Math.min(l / 100, 1 - l / 100);
-  const channel = n => {
-    const k = (n + hue / 30) % 12;
-    const c = l / 100 - amp * Math.max(-1, Math.min(k - 3, 9 - k, 1));
-    return Math.round(Math.max(0, Math.min(1, c)) * 255).toString(16).padStart(2, "0");
-  };
-  return "#" + channel(0) + channel(8) + channel(4);
-}
-
 function softGradient() {
-  const now = new Date();
-  const hours = now.getHours() + now.getMinutes() / 60;
-  const slow = Math.sin((hours / 24) * Math.PI * 2) * 9;
-  const jitter = Math.abs((Math.sin(Math.floor(now.getTime() / 3600000) * 12.9898) * 43758.5453) % 1);
-  const hue = (GRAD_HUE + slow + (jitter - 0.5) * 6 + 360) % 360;
-  const lift = (jitter - 0.5) * 1.8;
-  const mix = (a, b, t) => a + (b - a) * t;
-  const stop = (dh, t) => ({
-    light: gradHsl(hue + dh, mix(56, 44, t), mix(97.6, 93.6, t) + lift * 0.5),
-    dark: gradHsl(hue + dh, mix(38, 30, t), mix(14.5, 6.8, t) + lift * 0.6)
-  });
   return {
     type: "linear",
-    colors: [stop(0, 0), stop(16, 0.5), stop(-12, 1)],
-    stops: [0, 0.55, 1],
-    startPoint: { x: 0, y: 0 },
-    endPoint: { x: 1, y: 1 }
+    colors: [
+      { light: "#F7FAFE", dark: "#0A1A2A" },
+      { light: "#E8F1FC", dark: "#10253A" },
+      { light: "#E2ECF8", dark: "#071321" }
+    ],
+    stops: [0, 0.52, 1], startPoint: { x: 0, y: 0 }, endPoint: { x: 1, y: 1 }
   };
 }
-
-
 
 export default async function (ctx) {
   try {
@@ -192,100 +169,97 @@ export default async function (ctx) {
     return { ...renderWidget(d, ctx.widgetFamily || "systemMedium"),
       ...(selected.includes("ipok") ? { url: "https://ipok.io" } : {}) };
   } catch (e) {
-    return { type: "widget", backgroundGradient: softGradient(), padding: 10,
-      children: [txt("IP质检", 12, "bold"), txt(e.message || "检测失败", 10)] };
+    return { type: "widget", backgroundGradient: softGradient(), padding: 14,
+      children: [txt("IP / NETWORK", 9, "bold", C.accent), txt("检测暂不可用", 18, "bold"), txt(e.message || "请求失败", 10, "medium", C.textSecondary)] };
   }
 }
 function scoreColor(score) {
-  return score === null ? C.textSecondary : score >= 80 ? "rgb(52,199,89)" : score >= 60 ? "rgb(48,176,199)" : score >= 40 ? "rgb(255,149,0)" : "rgb(255,59,48)";
+  return score === null ? C.textSecondary : score >= 80 ? C.good : score >= 60 ? C.accent : score >= 40 ? C.warn : ({ light: "#B42332", dark: "#FF777A" });
 }
 function txt(text, size = 10, weight = "medium", color = C.textPrimary, extra = {}) {
   return { type: "text", text: String(text), font: { size, weight }, textColor: color, maxLines: 1, minScale: 0.65, ...extra };
 }
 function stack(direction, children, extra = {}) { return { type: "stack", direction, children, ...extra }; }
 function card(children, extra = {}) {
-  return stack("column", children, { gap: 5, padding: 10, backgroundColor: C.cardBg, borderRadius: 16, borderWidth: 0.5, borderColor: C.cardBorder, ...extra });
+  return stack("column", children, { gap: 5, padding: 10, backgroundColor: C.cardBg, borderRadius: 15, borderWidth: 0.5, borderColor: C.cardBorder, ...extra });
 }
 function sourceRow(s, small = false) {
-  return stack("row", [txt(s.name, small ? 9 : 10, "semibold", C.textSecondary), { type: "spacer" },
-    txt(s.ok ? s.score === null ? "无评分" : s.score + "分" : "不可用", small ? 10 : 12, "bold", scoreColor(s.score))], { alignItems: "center", gap: 4 });
+  const dot = { type: "image", src: "sf-symbol:" + (s.ok ? "checkmark.circle.fill" : "xmark.circle.fill"), color: s.ok ? C.good : C.warn, width: small ? 10 : 12, height: small ? 10 : 12 };
+  return stack("row", [dot, txt(s.name, small ? 8 : 9, "semibold", C.textSecondary), { type: "spacer" },
+    txt(s.ok ? s.score === null ? "—" : String(s.score) : "ERR", small ? 9 : 11, "bold", scoreColor(s.score))], { alignItems: "center", gap: 4 });
 }
 function sourceCard(s, detailCount, compact) {
   const score = s.score;
   const progress = score === null || compact ? null : stack("row", [
-    ...(score > 0 ? [stack("row", [], { flex: score, height: 5, backgroundColor: scoreColor(score), borderRadius: 2.5 })] : []),
-    ...(score < 100 ? [stack("row", [], { flex: 100 - score, height: 5 })] : [])
-  ], { height: 5, backgroundColor: { light: "#E5E7EB", dark: "#3A3A40" }, borderRadius: 2.5 });
-  return card([txt(s.name, 10, "semibold", C.textSecondary),
-    txt(s.ok ? score === null ? "无评分" : score + "分" : "不可用", compact ? 18 : 25, "bold", scoreColor(score)),
+    ...(score > 0 ? [stack("row", [], { flex: score, height: 4, backgroundColor: scoreColor(score), borderRadius: 2 })] : []),
+    ...(score < 100 ? [stack("row", [], { flex: 100 - score, height: 4 })] : [])
+  ], { height: 4, backgroundColor: { light: "#DCE6F1", dark: "#263B52" }, borderRadius: 2 });
+  return card([
+    txt(s.name, 9, "semibold", C.textSecondary),
+    txt(s.ok ? score === null ? "无评分" : s.score === 0 ? "0分 · 0/100" : s.score + "/100" : "不可用", compact ? 19 : 26, "bold", scoreColor(score)),
     ...(progress ? [progress] : []),
     ...(s.ok ? s.rows.slice(0, detailCount).map(r => txt(r.label + " · " + r.value, compact ? 8 : 10, "medium", C.textSecondary))
-      : [txt(s.error, 9, "medium", C.textSecondary, { maxLines: 1 })])], { flex: 1, gap: compact ? 3 : 6, padding: compact ? [5, 8] : 12 });
+      : [txt(s.error, 9, "medium", C.textSecondary)])
+  ], { flex: 1, gap: compact ? 4 : 7, padding: compact ? [7, 9] : 12 });
 }
 function summary(d) { return d.overall === null ? "无评分" : "参考均分 " + d.overall; }
 function sourceStatus(d) { return d.sources.map(s => s.name + (s.ok ? s.score === null ? " 无评分" : " " + s.score : " 不可用")).join(" · "); }
 function renderWidget(d, family) {
-  const base = { type: "widget", backgroundGradient: softGradient(), padding: 14 };
-  if (!d.sources.length) return { ...base, children: [txt("IP质检", 13, "bold"), txt("未启用数据源", 10, "medium", C.textSecondary)] };
-  if (family === "accessoryInline") return { type: "widget", children: [txt("IP质检 · " + summary(d) + " · " + sourceStatus(d), 10)] };
+  const base = { type: "widget", backgroundGradient: softGradient(), padding: 12, gap: 8 };
+  if (!d.sources.length) return { ...base, children: [txt("NETWORK CHECK", 9, "bold", C.accent), txt("未启用数据源", 14, "semibold", C.textSecondary)] };
+  if (family === "accessoryInline") return { type: "widget", children: [txt("IP 质检  ·  " + summary(d) + "  ·  " + sourceStatus(d), 10)] };
   if (family === "accessoryCircular") {
-    const failed = d.sources.filter(s => !s.ok);
     return { type: "widget", children: [
-      { type: "image", src: gauge(d.overall, "均分"), width: 56, height: 56 },
-      txt((failed.length ? failed.map(s => s.id).join("/") + "不可用" : d.sources.length + "个来源") + (d.sources.some(s => s.id === "ipok") ? " · IPOK" : ""), 8, "medium", C.textSecondary)
+      { type: "image", src: gauge(d.overall, "SCORE"), width: 58, height: 58 },
+      txt(d.sources.every(s => !s.ok) ? "所有数据源不可用 · 无评分" : d.overall === null ? "无评分" : "IP 质检" + (d.sources.some(s => s.id === "ipok") ? " · IPOK" : "") + (d.sources.some(s => !s.ok) ? " · 部分异常" : ""), 8, "semibold", C.textSecondary)
     ] };
   }
   if (family === "accessoryRectangular") return { type: "widget", padding: 2, children: [
-    txt("IP质检 · " + summary(d), 11, "bold"), txt(d.displayIP, d.ipv6 ? 9 : 11, "semibold"),
+    stack("row", [txt("IP 质检", 10, "bold"), { type: "spacer" }, txt(summary(d), 9, "semibold", scoreColor(d.overall))], { alignItems: "center" }),
+    txt(d.displayIP, d.ipv6 ? 9 : 11, "bold"),
     ...d.sources.map(s => sourceRow(s, true))
   ] };
 
   const small = family === "systemSmall";
   const large = family === "systemLarge" || family === "systemExtraLarge";
-  const header = stack("row", [{ type: "image", src: CHECK_LOGO, width: 13, height: 13, borderRadius: 3 },
-    txt("IP质检", 12, "semibold"), { type: "spacer" },
-    txt(d.state === "响应正常" ? "在线" : d.state, 9, "semibold", d.state === "响应正常" ? "rgb(52,199,89)" : "rgb(255,149,0)")], { gap: 5, alignItems: "center" });
-
+  const healthy = d.sources.length > 0 && d.sources.every(s => s.ok);
+  const header = stack("row", [
+    { type: "image", src: "sf-symbol:dot.radiowaves.left.and.right", color: C.accent, width: 13, height: 13 },
+    txt("NETWORK CHECK", 9, "bold", C.accent), { type: "spacer" },
+    txt(healthy ? "ALL SYSTEMS GO" : d.state === "响应正常" ? "PARTIAL" : "CHECK", 8, "bold", healthy ? C.good : C.warn)
+  ], { alignItems: "center", gap: 5 });
   let identity;
   if (small) {
     identity = stack("column", [
-      txt(d.overall === null ? "—" : String(d.overall), 25, "bold", scoreColor(d.overall)),
-      txt(d.overall === null ? "无评分" : "参考评分", 8, "medium", C.textSecondary),
-      txt(d.displayIP, d.ipv6 ? 10 : 13, "bold"),
+      txt(d.overall === null ? "—" : String(d.overall), 29, "bold", scoreColor(d.overall)),
+      txt("CLEAN SCORE · 参考均分", 8, "bold", C.textTertiary),
+      txt(d.displayIP, d.ipv6 ? 9 : 14, "bold"),
       txt(d.location, 8, "medium", C.textSecondary)
-    ], { gap: 1 });
-  } else if (large) {
-    const score = { type: "image", src: gauge(d.overall, d.overall === null ? "无评分" : "参考均分"), width: 64, height: 64 };
-    const facts = stack("column", [
-      txt(d.displayIP, d.ipv6 ? 12 : 18, "bold"),
-      txt(d.location + " · " + (d.ipv6 ? "IPv6" : "IPv4"), 10, "medium", C.textSecondary),
-      txt(d.network, 9, "medium", C.textTertiary)
-    ], { gap: 4, flex: 1 });
-    identity = stack("row", [score, facts], { gap: 10, alignItems: "center", padding: 12,
-      backgroundColor: C.cardBg, borderRadius: 16, borderWidth: 0.5, borderColor: C.cardBorder });
+    ], { gap: 3, padding: [4, 2] });
   } else {
+    const scoreNode = large
+      ? { type: "image", src: gauge(d.overall, "SCORE"), width: 62, height: 62 }
+      : txt(d.overall === null ? "—" : String(d.overall), 29, "bold", scoreColor(d.overall));
     const facts = stack("column", [
-      txt(d.displayIP, d.ipv6 ? 11 : 14, "bold"),
-      txt(d.location + " · " + (d.ipv6 ? "IPv6" : "IPv4"), 9, "medium", C.textSecondary)
-    ], { gap: 2, flex: 1 });
-    identity = stack("row", [txt(d.overall === null ? "—" : String(d.overall), 23, "bold", scoreColor(d.overall)), facts],
-      { gap: 9, alignItems: "center", padding: [5, 8], backgroundColor: C.cardBg, borderRadius: 12,
-        borderWidth: 0.5, borderColor: C.cardBorder });
+      txt(d.displayIP, d.ipv6 ? 10 : large ? 18 : 15, "bold"),
+      txt(d.location + " · " + (d.ipv6 ? "IPv6" : "IPv4"), 9, "medium", C.textSecondary),
+      ...(large ? [txt(d.network, 9, "medium", C.textTertiary)] : [])
+    ], { gap: 3, flex: 1 });
+    identity = stack("row", [scoreNode, facts], { gap: 10, alignItems: "center", padding: large ? 11 : [6, 8],
+      backgroundColor: C.cardBg, borderRadius: 16, borderWidth: 0.5, borderColor: C.cardBorder });
   }
-
   const cards = small
-    ? card(d.sources.map(s => sourceRow(s, true)), { padding: [5, 8], gap: 4 })
-    : stack("row", d.sources.map(s => sourceCard(s, large ? 4 : 0, !large)), { gap: 6, flex: 1 });
+    ? card(d.sources.map(s => sourceRow(s, true)), { padding: [6, 9], gap: 5 })
+    : stack("row", d.sources.map(s => sourceCard(s, large ? 4 : 0, !large)), { gap: 7, flex: 1 });
   const footer = large
-    ? stack("row", [txt(sourceStatus(d), 9, "medium", C.textTertiary, { flex: 1 }),
-      txt(d.state + " · " + d.note, 9, "medium", C.textTertiary)], { gap: 6, alignItems: "center" })
-    : txt(small ? d.state + " · 仅供参考" : d.state, 8, "medium", C.textTertiary);
-  return { ...base, padding: small ? 8 : large ? 16 : [7, 10], gap: small ? 3 : large ? 9 : 4,
+    ? stack("row", [txt(sourceStatus(d) + (d.overall === null ? " · 无评分" : ""), 9, "medium", C.textTertiary, { flex: 1 }), txt(d.state + " · 口径不同，仅供参考", 9, "medium", C.textTertiary)], { gap: 5, alignItems: "center" })
+    : txt(d.state + " · 口径不同，仅供参考", 9, "medium", C.textTertiary);
+  return { ...base, padding: small ? 10 : large ? 15 : [9, 11], gap: small ? 7 : large ? 9 : 7,
     children: [header, identity, cards, footer] };
 }
 function gauge(value, label) {
   const score = value === null ? "—" : String(value);
-  const color = value === null ? "rgb(142,142,147)" : scoreColor(value);
+  const color = value === null ? "#8898AA" : score >= 80 ? "#28B879" : score >= 60 ? "#42A6FF" : score >= 40 ? "#F0A33A" : "#F26065";
   const dash = (value === null ? 0 : value / 100) * 150.8;
-  return "data:image/svg+xml," + `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 56'><circle cx='28' cy='28' r='24' fill='none' stroke='rgba(128,128,128,0.18)' stroke-width='4'/><circle cx='28' cy='28' r='24' fill='none' stroke='${color}' stroke-width='4' stroke-dasharray='${dash} 150.8' transform='rotate(-90 28 28)'/><text x='28' y='29' text-anchor='middle' font-family='-apple-system,sans-serif' font-size='18' font-weight='800' fill='${color}'>${score}</text><text x='28' y='41' text-anchor='middle' font-family='-apple-system,sans-serif' font-size='8' fill='rgb(142,142,147)'>${label}</text></svg>`;
+  return "data:image/svg+xml," + `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 56'><circle cx='28' cy='28' r='24' fill='none' stroke='rgba(128,148,172,0.22)' stroke-width='4'/><circle cx='28' cy='28' r='24' fill='none' stroke='${color}' stroke-width='4' stroke-linecap='round' stroke-dasharray='${dash} 150.8' transform='rotate(-90 28 28)'/><text x='28' y='29' text-anchor='middle' font-family='-apple-system,sans-serif' font-size='17' font-weight='800' fill='${color}'>${score}</text><text x='28' y='41' text-anchor='middle' font-family='-apple-system,sans-serif' font-size='7' font-weight='600' letter-spacing='.6' fill='#8797AA'>${label}</text></svg>`;
 }
