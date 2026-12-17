@@ -300,6 +300,26 @@ test('全7尺寸真实指标/空数据/失败/缓存/打码状态返回合法原
   }
 });
 
+test('systemSmall uses one account as a prominent quota hero without inventing a balance', () => {
+  const metric={label:'7D 配额',kind:'percent',remaining:0.25,resetAt:Date.now()+3600000};
+  const snapshot={accounts:[{name:'Codex 主账号',status:'ready',metrics:[metric,{label:'未知配额',kind:'percent',remaining:null}]}],lastUpdated:Date.now()};
+  const widget=api.renderUsageWidget({widgetFamily:'systemSmall'},snapshot,{title:'CLIProxyAPI'},{});
+  const account=widget.children[1];
+  assert.equal(account.type,'stack');
+  assert.match(flattenText(account),/Codex 主账号/);
+  assert.match(flattenText(account),/7D 配额/);
+  assert.match(flattenText(account),/25%/);
+  assert.ok((account.children||[]).some(node=>node.type==='stack' && node.children?.some(child=>child.flex===0.25)));
+  assert.match(flattenText(account),/另有 1 项指标/);
+
+  const unknown=api.renderUsageWidget({widgetFamily:'systemSmall'},
+    {accounts:[{name:'Codex 主账号',status:'ready',metrics:[{label:'余额',kind:'balance',remaining:null}]}]},
+    {title:'CLIProxyAPI'},{});
+  assert.match(flattenText(unknown.children[1]),/余额/);
+  assert.match(flattenText(unknown.children[1]),/—/);
+  assert.doesNotMatch(flattenText(unknown.children[1]),/100%/);
+});
+
 test('未知配额不出现100%，停用/过期账号不会显示绿色可用', () => {
   for(const status of ['unknown','disabled','error']){
     const snapshot={accounts:[{name:'fixture',status,metrics:[{label:'额度',kind:'percent',remaining:null}]}]};

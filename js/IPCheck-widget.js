@@ -226,43 +226,54 @@ function summary(d) { return d.overall === null ? "无评分" : "参考均分 " 
 function sourceStatus(d) { return d.sources.map(s => s.name + (s.ok ? s.score === null ? " 无评分" : " " + s.score : " 不可用")).join(" · "); }
 function renderWidget(d, family) {
   const base = { type: "widget", backgroundGradient: softGradient(), padding: 14 };
-  if (!d.sources.length) return { ...base, children: [txt("IP质检", 12, "bold"), txt("未启用数据源", 10)] };
-  // Lockscreen families have intentionally minimal layouts, not shrunken home cards.
+  if (!d.sources.length) return { ...base, children: [txt("IP质检", 13, "bold"), txt("未启用数据源", 10, "medium", C.textSecondary)] };
   if (family === "accessoryInline") return { type: "widget", children: [txt("IP质检 · " + summary(d) + " · " + sourceStatus(d), 10)] };
   if (family === "accessoryCircular") {
     const failed = d.sources.filter(s => !s.ok);
     return { type: "widget", children: [
-      { type: "image", src: gauge(d.overall, d.overall === null ? "无评分" : "参考"), width: 56, height: 56 },
-      txt((failed.length ? failed.map(s => s.id).join("/") + "不可用" : d.sources.length + "源") + (d.sources.some(s => s.id === "ipok") ? " · IPOK" : ""), 8, "medium", C.textSecondary)
+      { type: "image", src: gauge(d.overall, "均分"), width: 56, height: 56 },
+      txt((failed.length ? failed.map(s => s.id).join("/") + "不可用" : d.sources.length + "个来源") + (d.sources.some(s => s.id === "ipok") ? " · IPOK" : ""), 8, "medium", C.textSecondary)
     ] };
   }
   if (family === "accessoryRectangular") return { type: "widget", padding: 2, children: [
     txt("IP质检 · " + summary(d), 11, "bold"), txt(d.displayIP, d.ipv6 ? 9 : 11, "semibold"),
     ...d.sources.map(s => sourceRow(s, true))
   ] };
+
   const small = family === "systemSmall";
   const large = family === "systemLarge" || family === "systemExtraLarge";
-  const header = stack("row", [{ type: "image", src: CHECK_LOGO, width: 12, height: 12, borderRadius: 3 },
-    txt("IP质检", 12, "semibold"), { type: "spacer" }, txt(summary(d), small ? 9 : 10, "bold", scoreColor(d.overall))], { gap: 4, alignItems: "center" });
-  const identity = stack("column", [
-    txt(d.displayIP, d.ipv6 ? small ? 12 : 15 : small ? 15 : 18, "bold"),
-    stack("row", [{ type: "spacer" }, txt(d.location + (small ? "" : " · " + (d.ipv6 ? "IPv6" : "IP")), 10, "medium", C.textSecondary), { type: "spacer" }], { alignItems: "center" }),
-    ...(!small ? [stack("row", [{ type: "spacer" }, txt(d.network, 9, "medium", C.textTertiary), { type: "spacer" }], { alignItems: "center" })] : [])
-  ], { gap: 2 });
-  if (small) return { ...base, padding: 10, gap: 5, children: [header, identity,
-    card(d.sources.map(s => sourceRow(s, true)), { padding: [5, 6], gap: 3 }),
-    ...(d.sources.length === 1 ? [txt(d.sources[0].ok ? d.sources[0].rows[0].value : d.sources[0].error, 9, "medium", C.textSecondary)] : []),
-    txt(d.state === "响应正常" ? "仅供参考" : d.state, 8, "medium", C.textTertiary)
-  ] };
-  // Single source expands to detail; two sources retain equal-width failure placeholders.
-  const count = large ? 6 : d.sources.length === 1 ? 2 : 1;
-  const cards = stack("row", d.sources.map(s => sourceCard(s, count, !large)), { gap: 6, flex: 1 });
-  return { ...base, padding: large ? 16 : [10, 12], gap: large ? 9 : 4, children: [header, identity, cards,
-    large ? stack("row", [
-      txt(sourceStatus(d), 9, "medium", C.textTertiary, { flex: 1 }),
-      txt(d.state + " · " + d.note, 9, "medium", C.textTertiary)
-    ], { gap: 6, alignItems: "center" }) : txt(d.state + " · " + d.note, 9, "medium", C.textTertiary)
-  ] };
+  const header = stack("row", [{ type: "image", src: CHECK_LOGO, width: 13, height: 13, borderRadius: 3 },
+    txt("IP质检", 12, "semibold"), { type: "spacer" },
+    txt(d.state === "响应正常" ? "在线" : d.state, 9, "semibold", d.state === "响应正常" ? "rgb(52,199,89)" : "rgb(255,149,0)")], { gap: 5, alignItems: "center" });
+
+  let identity;
+  if (small) {
+    identity = stack("column", [
+      txt(d.overall === null ? "—" : String(d.overall), 30, "bold", scoreColor(d.overall)),
+      txt(d.overall === null ? "无评分" : "双源参考均分", 9, "medium", C.textSecondary),
+      txt(d.displayIP, d.ipv6 ? 11 : 14, "bold"),
+      txt(d.location, 9, "medium", C.textSecondary)
+    ], { gap: 2 });
+  } else {
+    const score = { type: "image", src: gauge(d.overall, d.overall === null ? "无评分" : "参考均分"), width: large ? 64 : 54, height: large ? 64 : 54 };
+    const facts = stack("column", [
+      txt(d.displayIP, d.ipv6 ? 12 : large ? 18 : 15, "bold"),
+      txt(d.location + " · " + (d.ipv6 ? "IPv6" : "IPv4"), 10, "medium", C.textSecondary),
+      txt(d.network, 9, "medium", C.textTertiary)
+    ], { gap: 4, flex: 1 });
+    identity = stack("row", [score, facts], { gap: 10, alignItems: "center", padding: large ? 12 : 9,
+      backgroundColor: C.cardBg, borderRadius: 16, borderWidth: 0.5, borderColor: C.cardBorder });
+  }
+
+  const cards = small
+    ? card(d.sources.map(s => sourceRow(s, true)), { padding: [6, 8], gap: 5 })
+    : stack("row", d.sources.map(s => sourceCard(s, large ? 4 : 1, !large)), { gap: 8, flex: 1 });
+  const footer = large
+    ? stack("row", [txt(sourceStatus(d), 9, "medium", C.textTertiary, { flex: 1 }),
+      txt(d.state + " · " + d.note, 9, "medium", C.textTertiary)], { gap: 6, alignItems: "center" })
+    : txt(small ? d.state + " · 仅供参考" : d.state + " · " + d.note, 9, "medium", C.textTertiary);
+  return { ...base, padding: small ? 11 : large ? 16 : [10, 12], gap: small ? 5 : large ? 9 : 7,
+    children: [header, identity, cards, footer] };
 }
 function gauge(value, label) {
   const score = value === null ? "—" : String(value);

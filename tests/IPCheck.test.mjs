@@ -19,6 +19,11 @@ const sourceKeys = {ipbot:'SHOW_IPBOT',ipok:'SHOW_IPOK'};
 const sourceSettings = source => Object.fromEntries(ids.map(id => [sourceKeys[id], String(source === '双源' || source.split(' + ').includes(names[id]))]));
 const families = ['systemSmall','systemMedium','systemLarge','systemExtraLarge','accessoryCircular','accessoryRectangular','accessoryInline'];
 const flatten = n => [n.text || '',n.src?.startsWith('data:image/svg') ? n.src : '',...(n.children || []).map(flatten)].join(' ');
+const displayedScore = r => {
+  const identity = r.output.children[1];
+  if (identity.direction === 'column') return identity.children[0].text;
+  return identity.children[0].src.match(/<text[^>]*>([^<]+)<\/text>/)?.[1] || '';
+};
 // Contract stubs only: boundary / failure inputs, NOT claimed to be live API measurements.
 function payloads(ip='8.8.8.8') { return {
   ipbot:{ip,score:100,country:'United States',city:'Contract city',asn:15169,isp:'Contract organization '.repeat(20),status:'good',flags:{datacenter:true,proxy:null,vpn:false,tor:true}},
@@ -94,12 +99,14 @@ for(const host of ['widget','panel']) {
     assert.equal(metric403.calls[1].url,'https://ipok.io/api/ip');
     const p=payloads();p.ipbot.score=0;p.ipok.risk='';
     let r=await run(host,'双源','systemLarge',p);
-    assert.match(r.text,/0分/);assert.match(r.text,/无评分/);assert.match(r.text,/参考均分[ ：]+0/);
+    if(host==='widget') assert.equal(displayedScore(r),'0'); else assert.match(r.text,/参考均分[ ：]+0/);
+    assert.match(r.text,/0分/);assert.match(r.text,/无评分/);
     p.ipbot.score=NaN;
     r=await run(host,'双源','systemLarge',p);assert.match(r.text,/无评分/);assert.doesNotMatch(r.text,/参考均分[ ：]+0/);
     r=await run(host,'双源','systemLarge',payloads(),{fail:ids});assert.match(r.text,/所有数据源不可用/);assert.match(r.text,/无评分/);assert.equal(r.calls.length,2);
     r=await run(host,'双源','systemLarge',payloads(),{fail:['ipok']});assert.match(r.text,/100/);assert.match(r.text,/部分数据源不可用/);
-    r=await run(host,'双源','systemLarge',payloads());assert.match(r.text,/参考均分[ ：]+78/);
+    r=await run(host,'双源','systemLarge',payloads());
+    if(host==='widget') assert.equal(displayedScore(r),'78'); else assert.match(r.text,/参考均分[ ：]+78/);
   });
   test(host+': invalid seed advances once to other selected self source, without retry',async()=>{
     for(const raw of ['{}','{"ip":"not-an-ip"}','not JSON','null']) {
@@ -122,7 +129,8 @@ for(const host of ['widget','panel']) {
   });
   test(host+': report mismatch fails closed; IPv6 uses unmasked target and masks display only',async()=>{
     const p=payloads();p.ipok.geo.ip='8.8.8.9';
-    let r=await run(host,'双源','systemLarge',p);assert.match(r.text,/返回 IP 不一致/);assert.match(r.text,/参考均分[ ：]+100/);
+    let r=await run(host,'双源','systemLarge',p);assert.match(r.text,/返回 IP 不一致/);
+    if(host==='widget') assert.equal(displayedScore(r),'100'); else assert.match(r.text,/参考均分[ ：]+100/);
     const v6='2001:db8:1234:5678:9abc:def0:1234:5678';
     r=await run(host,'双源','systemLarge',payloads(v6),{mark:true});assert.ok(!r.text.includes(v6));assert.ok(r.text.includes('2001:db8:*'));
     assert.equal(r.calls[0].url,'https://api.ipbot.net/api/ip/health');
@@ -164,19 +172,23 @@ for(const family of families) for(const source of combinations) {
     }
   });
 }
-test('widget location and ASN rows stay centered without changing IP alignment',async()=>{
+test('home widgets prioritize the aggregate score and IP, then location/network context',async()=>{
   for(const family of ['systemSmall','systemMedium','systemLarge','systemExtraLarge']) for(const source of combinations) {
     const r=await run('widget',source,family);
     const identity=r.output.children[1];
-    assert.equal(identity.children[0].type,'text');assert.equal(identity.children[0].text,'8.8.8.8');
-    const rows=identity.children.slice(1);
-    assert.equal(rows.length,family==='systemSmall'?1:2);
-    for(const row of rows) {
-      assert.equal(row.direction,'row');assert.equal(row.alignItems,'center');
-      assert.deepEqual(plain(row.children.map(n=>n.type)),['spacer','text','spacer']);
-      assert.equal(row.children[0].length,undefined);assert.equal(row.children[2].length,undefined);
+    if(family==='systemSmall') {
+      assert.equal(identity.direction,'column');
+      assert.equal(identity.children[0].text,source==='ipbot.net'?'100':source==='ipok.io'?'55':'78');
+      assert.equal(identity.children[2].text,'8.8.8.8');
+      assert.match(identity.children[3].text,/Contract city/);
+    } else {
+      assert.equal(identity.direction,'row');
+      assert.equal(identity.children[0].type,'image');
+      const facts=identity.children[1];
+      assert.equal(facts.children[0].text,'8.8.8.8');
+      assert.match(facts.children[1].text,/Contract city/);
+      assert.match(facts.children[2].text,/^AS|^未知网络$/);
     }
-    if(family!=='systemSmall') assert.match(rows[1].children[1].text,/^AS|^未知网络$/);
     validate(r.output);
   }
 });
@@ -308,7 +320,7 @@ test('IPOK score availability, geo identity and native labels follow the API con
   for(const host of ['widget','panel']) {
     const data=payloads();data.ipok.risk=10;data.ipok.riskAssessment.scoreAvailable=false;
     let r=await run(host,'双源','systemLarge',data);
-    assert.match(r.text,/无评分/);assert.match(r.text,/参考均分[ ：]+100/);
+    if(host==='widget') assert.equal(displayedScore(r),'100'); else assert.match(r.text,/参考均分[ ：]+100/);
     assert.doesNotMatch(r.text,/90分/);
     data.ipok.geo.ip='';data.ipok.ip='8.8.8.8';
     r=await run(host,'ipok.io','systemLarge',data);
