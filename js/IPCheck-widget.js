@@ -142,9 +142,8 @@ const C = {
   pillBg: { light: "rgba(0,0,0,0.05)", dark: "rgba(255,255,255,0.10)" }
 };
 
-// 统一渐变：四个组件共用同一套深度（浅色明度 97.6% → 93.6%，深色 14.5% → 6.8%），
-// 色相随当前时刻缓慢漂移，并按小时桶做确定性微调 —— 每次刷新都可能略有不同。
-const GRAD_HUE = 160; // IP 质检 · 绿
+// Shared cool-neutral backdrop; source ratings and health signals carry the accent color.
+const GRAD_HUE = 220;
 
 function gradHsl(h, s, l) {
   const hue = ((h % 360) + 360) % 360;
@@ -205,22 +204,28 @@ function txt(text, size = 10, weight = "medium", color = C.textPrimary, extra = 
 }
 function stack(direction, children, extra = {}) { return { type: "stack", direction, children, ...extra }; }
 function card(children, extra = {}) {
-  return stack("column", children, { gap: 3, padding: 8, backgroundColor: C.cardBg, borderRadius: 12, borderWidth: 0.5, borderColor: C.cardBorder, ...extra });
+  return stack("column", children, { gap: 5, padding: 10, backgroundColor: C.cardBg, borderRadius: 16, borderWidth: 0.5, borderColor: C.cardBorder, ...extra });
 }
 function sourceRow(s, small = false) {
-  return stack("row", [txt(s.name, small ? 9 : 10, "bold", C.textSecondary), { type: "spacer" },
-    txt(s.ok ? s.score === null ? "无评分" : s.score + "分" : "不可用", small ? 10 : 12, "bold", scoreColor(s.score))], { alignItems: "center", gap: 3 });
+  return stack("row", [txt(s.name, small ? 9 : 10, "semibold", C.textSecondary), { type: "spacer" },
+    txt(s.ok ? s.score === null ? "无评分" : s.score + "分" : "不可用", small ? 10 : 12, "bold", scoreColor(s.score))], { alignItems: "center", gap: 4 });
 }
 function sourceCard(s, detailCount, compact) {
-  return card([txt(s.name, 10, "bold", C.textSecondary),
-    txt(s.ok ? s.score === null ? "无评分" : s.score + "分" : "不可用", compact ? 17 : 22, "heavy", scoreColor(s.score)),
+  const score = s.score;
+  const progress = score === null ? null : stack("row", [
+    ...(score > 0 ? [stack("row", [], { flex: score, height: 5, backgroundColor: scoreColor(score), borderRadius: 2.5 })] : []),
+    ...(score < 100 ? [stack("row", [], { flex: 100 - score, height: 5 })] : [])
+  ], { height: 5, backgroundColor: { light: "#E5E7EB", dark: "#3A3A40" }, borderRadius: 2.5 });
+  return card([txt(s.name, 10, "semibold", C.textSecondary),
+    txt(s.ok ? score === null ? "无评分" : score + "分" : "不可用", compact ? 20 : 25, "bold", scoreColor(score)),
+    ...(progress ? [progress] : []),
     ...(s.ok ? s.rows.slice(0, detailCount).map(r => txt(r.label + " · " + r.value, compact ? 9 : 10, "medium", C.textSecondary))
-      : [txt(s.error, 9, "medium", C.textSecondary, { maxLines: 2 })])], { flex: 1 });
+      : [txt(s.error, 9, "medium", C.textSecondary, { maxLines: 2 })])], { flex: 1, gap: 6, padding: compact ? 9 : 12 });
 }
 function summary(d) { return d.overall === null ? "无评分" : "参考均分 " + d.overall; }
 function sourceStatus(d) { return d.sources.map(s => s.name + (s.ok ? s.score === null ? " 无评分" : " " + s.score : " 不可用")).join(" · "); }
 function renderWidget(d, family) {
-  const base = { type: "widget", backgroundGradient: softGradient(), padding: 12 };
+  const base = { type: "widget", backgroundGradient: softGradient(), padding: 14 };
   if (!d.sources.length) return { ...base, children: [txt("IP质检", 12, "bold"), txt("未启用数据源", 10)] };
   // Lockscreen families have intentionally minimal layouts, not shrunken home cards.
   if (family === "accessoryInline") return { type: "widget", children: [txt("IP质检 · " + summary(d) + " · " + sourceStatus(d), 10)] };

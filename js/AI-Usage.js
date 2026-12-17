@@ -850,9 +850,8 @@ const UI_USAGE_COLORS = {
   warning: { light: '#925000', dark: '#FFBC56' },
   danger: { light: '#B81E1A', dark: '#FF7066' },
 };
-// 统一渐变：四个组件共用同一套深度（浅色明度 97.6% → 93.6%，深色 14.5% → 6.8%），
-// 色相随当前时刻缓慢漂移，并按小时桶做确定性微调 —— 每次刷新都可能略有不同。
-const GRAD_HUE = 38; // AI 用量 · 金
+// Shared cool-neutral backdrop across widgets; status colors belong to the data, not the canvas.
+const GRAD_HUE = 220;
 
 function gradHsl(h, s, l) {
   const hue = ((h % 360) + 360) % 360;
@@ -1015,38 +1014,38 @@ function uiUsageFreshness(snapshot, small) {
 }
 function uiUsageMetric(metric, account, size, showExtra) {
   const risk = uiUsageRisk(metric, account);
-  const children = [uiUsageStack([Object.assign(uiUsageTextNode(metric.label, 12, UI_USAGE_COLORS.secondary, 'medium'), { flex: 1 }),
-    uiUsageTextNode(risk.text, 11, risk.color, 'medium')], 'row', 4),
+  const children = [uiUsageStack([Object.assign(uiUsageTextNode(metric.label, 11, UI_USAGE_COLORS.secondary, 'medium'), { flex: 1 }),
+    uiUsageTextNode(risk.text, 10, risk.color, 'semibold')], 'row', 4),
     Object.assign(uiUsageTextNode(uiUsageValue(metric), size, risk.color, 'bold', true), { minScale: 0.55 })];
   if (metric.kind === 'percent' && metric.remaining !== null) {
     const segments = [];
-    if (metric.remaining > 0) segments.push(uiUsageStack([], 'row', 0, { flex: metric.remaining, height: 4, backgroundColor: risk.color, borderRadius: 2 }));
-    if (metric.remaining < 1) segments.push(uiUsageStack([], 'row', 0, { flex: 1 - metric.remaining, height: 4 }));
-    children.push(uiUsageStack(segments, 'row', 0, { height: 4, backgroundColor: { light: '#DDDEE3', dark: '#444449' }, borderRadius: 2 }));
+    if (metric.remaining > 0) segments.push(uiUsageStack([], 'row', 0, { flex: metric.remaining, height: 5, backgroundColor: risk.color, borderRadius: 2.5 }));
+    if (metric.remaining < 1) segments.push(uiUsageStack([], 'row', 0, { flex: 1 - metric.remaining, height: 5 }));
+    children.push(uiUsageStack(segments, 'row', 0, { height: 5, backgroundColor: { light: '#E5E7EB', dark: '#3A3A40' }, borderRadius: 2.5 }));
   }
   if (showExtra) {
-    if (metric.resetAt !== null) children.push(uiUsageStack([uiUsageTextNode('重置', 11, UI_USAGE_COLORS.secondary), uiUsageDate(metric.resetAt, 'relative', 11)], 'row', 3));
-    else if (metric.detail) children.push(uiUsageTextNode(metric.detail, 11, UI_USAGE_COLORS.secondary));
+    if (metric.resetAt !== null) children.push(uiUsageStack([uiUsageTextNode('重置', 10, UI_USAGE_COLORS.secondary), uiUsageDate(metric.resetAt, 'relative', 10)], 'row', 3));
+    else if (metric.detail) children.push(uiUsageTextNode(metric.detail, 10, UI_USAGE_COLORS.secondary));
     else if (metric.used !== null || metric.total !== null) {
       const used = metric.used !== null ? `已用 ${uiUsageFormatNumber(metric.used)}` : '';
       const total = metric.total !== null ? `总量 ${uiUsageFormatNumber(metric.total)}` : '';
-      children.push(uiUsageTextNode([used, total].filter(Boolean).join(' · '), 11, UI_USAGE_COLORS.secondary, 'regular', true));
+      children.push(uiUsageTextNode([used, total].filter(Boolean).join(' · '), 10, UI_USAGE_COLORS.secondary, 'regular', true));
     }
   }
-  return uiUsageStack(children, 'column', 3, { flex: 1 });
+  return uiUsageStack(children, 'column', 4, { flex: 1 });
 }
 function uiUsageCard(account, snapshot, count, small) {
   const status = uiUsageStatus(account, snapshot.stale);
   const metrics = account.metrics.slice(0, count);
   const title = uiUsageTextNode(account.email || account.name, 12, UI_USAGE_COLORS.primary, 'semibold');
-  const children = [uiUsageStack([Object.assign(title, { flex: 1 }), uiUsageTextNode(status.text, 11, status.color, 'medium')], 'row', 3)];
-  if (metrics.length) children.push(uiUsageStack(metrics.map(metric => uiUsageMetric(metric, account, small ? 25 : count > 1 ? 18 : 23, true)), 'row', 10));
+  const children = [uiUsageStack([Object.assign(title, { flex: 1 }), uiUsageTextNode(status.text, 10, status.color, 'semibold')], 'row', 4)];
+  if (metrics.length) children.push(uiUsageStack(metrics.map(metric => uiUsageMetric(metric, account, small ? 25 : count > 1 ? 19 : 24, true)), 'row', 8));
   else children.push(uiUsageTextNode(account.status === 'disabled' ? '已禁用 · 无指标' : '暂无指标 · 未知', 14, UI_USAGE_COLORS.neutral, 'medium'));
-  if (account.error && !small) children.push(uiUsageTextNode(account.error, 11, UI_USAGE_COLORS.danger));
+  if (account.error && !small) children.push(uiUsageTextNode(account.error, 10, UI_USAGE_COLORS.danger));
   const hidden = account.metrics.length - metrics.length;
-  if (hidden > 0) children.push(uiUsageTextNode(`另有 ${hidden} 项指标`, 11, UI_USAGE_COLORS.secondary));
-  return uiUsageStack(children, 'column', small ? 4 : 6,
-    { padding: small ? 0 : 10, backgroundColor: small ? { light: 'rgba(255,255,255,0.42)', dark: 'rgba(255,255,255,0.04)' } : UI_USAGE_COLORS.card, borderRadius: small ? 0 : 12, borderWidth: small ? 0 : 0.5, borderColor: { light: '#00000012', dark: '#FFFFFF18' }, flex: 1 });
+  if (hidden > 0) children.push(uiUsageTextNode(`另有 ${hidden} 项指标`, 10, UI_USAGE_COLORS.secondary));
+  return uiUsageStack(children, 'column', small ? 6 : 9,
+    { padding: small ? 8 : 12, backgroundColor: { light: 'rgba(255,255,255,0.68)', dark: 'rgba(255,255,255,0.07)' }, borderRadius: 16, borderWidth: 0.5, borderColor: { light: 'rgba(17,24,39,0.08)', dark: 'rgba(255,255,255,0.10)' }, flex: 1 });
 }
 function uiUsageLock(snapshot, meta, family, options) {
   const state = uiUsageState(snapshot, options);
@@ -1086,7 +1085,7 @@ function renderUsageWidget(ctx, snapshot, meta, options) {
   if (opts.maskAccount) data = uiUsagePrivacy(data);
   const provider = { title: uiUsageText(meta && meta.title, data.providerTitle || data.provider || 'AI 用量'),
     logo: meta && typeof meta.logo === 'string' && meta.logo.startsWith('data:') ? meta.logo : null };
-  const root = { type: 'widget', children: [], gap: 6, refreshAfter: new Date(Date.now() + 5 * 60000).toISOString() };
+  const root = { type: 'widget', children: [], gap: 8, refreshAfter: new Date(Date.now() + 5 * 60000).toISOString() };
   // No credentials in widget URLs; leave configuration/navigation untouched outside the UI.
   if (/^https?:\/\//i.test(opts.baseUrl) && !/^https?:\/\/[^/]*@/i.test(opts.baseUrl)) root.url = opts.baseUrl;
   if (family.startsWith('accessory')) {
