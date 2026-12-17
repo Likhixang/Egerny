@@ -1,6 +1,6 @@
 # Egerny Widget Design System
 
-This document is the single reference for visual consistency across all four Egern-native widgets in this repository: **AI-Usage**, **IPCheck**, **ServiceReach**, and **sub-traffic**. Update this file whenever a design token changes.
+This document is the single reference for visual consistency across the Egern-native widgets in this repository: **AI-Usage** and **IPCheck**. Update this file whenever a design token changes.
 
 ---
 
@@ -186,7 +186,7 @@ Every widget has a header row:
 
 ## 7. Progress Bar
 
-Used in AI-Usage (quota), sub-traffic (meter), and ServiceReach (latency).
+Used in AI-Usage (quota).
 
 ```js
 // Filled segment
@@ -199,7 +199,6 @@ Used in AI-Usage (quota), sub-traffic (meter), and ServiceReach (latency).
 
 - Track height: **4 pt** always.
 - Bar `borderRadius`: **2** (half of height).
-- Use SVG for bars that need a fixed pixel width (ServiceReach latency bars) since flex bars cannot have known pixel widths in some layout contexts.
 
 ---
 
@@ -229,22 +228,6 @@ Used in AI-Usage (quota), sub-traffic (meter), and ServiceReach (latency).
 - `systemLarge`: full detail — score breakdown, risk factors, ASN.
 - Score pill uses `pillBg` with colored text; do not use colored fill on the pill itself.
 
-### ServiceReach
-- Concurrent HTTP probe grid.
-- `systemSmall`: single-column list with dot indicators.
-- `systemMedium`: compact card grid (4 columns max).
-- `systemLarge` / `systemExtraLarge`: full card grid with latency bars.
-- Latency bar color: green (`#30D158`) when fast, amber (`#FF9F0A`) when slow, red (`#FF453A`) when unreachable. These are fixed SVG colors (not theme-aware) because SVG is rasterized once.
-- Accessory circular: ring image showing ok/total fraction.
-
-### sub-traffic
-- Single subscription traffic meter.
-- `systemSmall`: header + hero value + bar + summary line.
-- `systemMedium`: flat text layout (no nested stacks) for performance.
-- `systemLarge`: hero + bar + details panel + 7-day history chart + region grid.
-- `systemExtraLarge`: two-column split between traffic overview and region inventory.
-- History bars: 7-day column chart, `height` proportional to peak, `width: 12`.
-- Region inventory: sorted by count descending; "其余" bucket for overflow.
 
 ---
 
