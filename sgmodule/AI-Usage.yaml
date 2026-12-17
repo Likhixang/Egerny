@@ -1,6 +1,6 @@
 name: "AI Usage 聚合监控"
 manual: https://raw.githubusercontent.com/Likhixang/Egerny/main/markdown/AI-Usage.md
-description: "按平台展示真实配额、余额和账号状态：CLIProxyAPI、Codex2API、AxonHub、Sub2API、New API、DeepSeek、Agy Tools（lbjlaq/Antigravity-Manager）。缺失数据不补成 100%，支持深浅色和主屏/锁屏尺寸。"
+description: "按平台展示真实配额、余额和账号状态：CLIProxyAPI、Codex2API、AxonHub、Sub2API、New API、DeepSeek、Agy Tools。缺失数据不补成 100%，支持深浅色和主屏/锁屏尺寸。"
 
 # Egern env_schema 的 options 为字符串数组，显示值即传入脚本的值。
 # 脚本同时兼容旧的小写平台标识；未设置 env 时由脚本默认值兜底。

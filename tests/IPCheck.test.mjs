@@ -90,7 +90,7 @@ for(const host of ['widget','panel']) {
       assert.equal(r.calls[0].url,selected[0]==='ipbot'?'https://api.ipbot.net/api/ip/health':'https://ipok.io/api/ip');
       if(selected.length===2) assert.equal(r.calls[1].url,'https://ipok.io/api/ip?ip=8.8.8.8');
       for(const id of selected) assert.ok(r.text.includes(names[id]));
-      assert.match(r.text,/参考/);
+      if(host==='panel') assert.match(r.text,/参考/);
     }
   });
   test(host+': zero, missing, invalid scores; selected failures never become healthy',async()=>{
@@ -183,11 +183,14 @@ test('home widgets prioritize the aggregate score and IP, then location/network 
       assert.match(identity.children[3].text,/Contract city/);
     } else {
       assert.equal(identity.direction,'row');
-      assert.equal(identity.children[0].type,'image');
       const facts=identity.children[1];
+      if(family==='systemMedium') {
+        assert.equal(identity.children[0].type,'text');
+        assert.equal(identity.children[0].text,source==='ipbot.net'?'100':source==='ipok.io'?'55':'78');
+      } else assert.equal(identity.children[0].type,'image');
       assert.equal(facts.children[0].text,'8.8.8.8');
       assert.match(facts.children[1].text,/Contract city/);
-      assert.match(facts.children[2].text,/^AS|^未知网络$/);
+      if(family!=='systemMedium') assert.match(facts.children[2].text,/^AS|^未知网络$/);
     }
     validate(r.output);
   }
@@ -265,7 +268,7 @@ test('modules expose two default-on switches in order, timeout/raw URLs match; 1
   for(const [config,file] of [[yaml,'IPCheck-widget.js'],[sg,'IPCheck.js']]) assert.ok(config.includes('https://raw.githubusercontent.com/Likhixang/Egerny/main/js/'+file));
   const rules=fs.readFileSync(new URL('rules/IPCheck.list',root),'utf8');
   const domains=rules.split('\n').filter(l=>l.startsWith('DOMAIN'));
-  assert.equal(domains.length,new Set(domains).size);assert.equal(domains.length,127);assert.match(rules,/# 覆盖: 127 个域名/);
+  assert.equal(domains.length,new Set(domains).size);assert.equal(domains.length,129);assert.match(rules,/# 覆盖: 129 个域名/);
   assert.ok(domains.includes('DOMAIN-SUFFIX,ipfinal.com'));
   const [required,ordinary]=rules.split('# 多源聚合 / IP 纯净度 / 风险评分');
   assert.doesNotMatch(required,/net\.coffee/);assert.match(ordinary,/DOMAIN-SUFFIX,ip\.net\.coffee/);

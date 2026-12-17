@@ -296,7 +296,11 @@ test('全7尺寸真实指标/空数据/失败/缓存/打码状态返回合法原
   for(const family of families) for(const snapshot of states){
     const widget=api.renderUsageWidget({widgetFamily:family},snapshot,{title:'Test'},{baseUrl:server,maskAccount:true});
     validateDSL(widget); assert.equal(widget.type,'widget'); assert.doesNotMatch(JSON.stringify(widget),/private@unit.invalid|Private|NaN|undefined/);
-    if(snapshot.stale) {assert.match(flattenText(widget),/缓存/);assert.match(JSON.stringify(widget),/"type":"date"/);}
+    if(snapshot.stale) {
+      assert.match(flattenText(widget),/缓存/);
+      if(family==='accessoryCircular') assert.equal(widget.children[0].children.length,2);
+      else assert.match(JSON.stringify(widget),/"type":"date"/);
+    }
   }
 });
 

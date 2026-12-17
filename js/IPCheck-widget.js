@@ -212,15 +212,15 @@ function sourceRow(s, small = false) {
 }
 function sourceCard(s, detailCount, compact) {
   const score = s.score;
-  const progress = score === null ? null : stack("row", [
+  const progress = score === null || compact ? null : stack("row", [
     ...(score > 0 ? [stack("row", [], { flex: score, height: 5, backgroundColor: scoreColor(score), borderRadius: 2.5 })] : []),
     ...(score < 100 ? [stack("row", [], { flex: 100 - score, height: 5 })] : [])
   ], { height: 5, backgroundColor: { light: "#E5E7EB", dark: "#3A3A40" }, borderRadius: 2.5 });
   return card([txt(s.name, 10, "semibold", C.textSecondary),
-    txt(s.ok ? score === null ? "无评分" : score + "分" : "不可用", compact ? 20 : 25, "bold", scoreColor(score)),
+    txt(s.ok ? score === null ? "无评分" : score + "分" : "不可用", compact ? 18 : 25, "bold", scoreColor(score)),
     ...(progress ? [progress] : []),
-    ...(s.ok ? s.rows.slice(0, detailCount).map(r => txt(r.label + " · " + r.value, compact ? 9 : 10, "medium", C.textSecondary))
-      : [txt(s.error, 9, "medium", C.textSecondary, { maxLines: 2 })])], { flex: 1, gap: 6, padding: compact ? 9 : 12 });
+    ...(s.ok ? s.rows.slice(0, detailCount).map(r => txt(r.label + " · " + r.value, compact ? 8 : 10, "medium", C.textSecondary))
+      : [txt(s.error, 9, "medium", C.textSecondary, { maxLines: 1 })])], { flex: 1, gap: compact ? 3 : 6, padding: compact ? [5, 8] : 12 });
 }
 function summary(d) { return d.overall === null ? "无评分" : "参考均分 " + d.overall; }
 function sourceStatus(d) { return d.sources.map(s => s.name + (s.ok ? s.score === null ? " 无评分" : " " + s.score : " 不可用")).join(" · "); }
@@ -249,30 +249,38 @@ function renderWidget(d, family) {
   let identity;
   if (small) {
     identity = stack("column", [
-      txt(d.overall === null ? "—" : String(d.overall), 30, "bold", scoreColor(d.overall)),
-      txt(d.overall === null ? "无评分" : "双源参考均分", 9, "medium", C.textSecondary),
-      txt(d.displayIP, d.ipv6 ? 11 : 14, "bold"),
-      txt(d.location, 9, "medium", C.textSecondary)
-    ], { gap: 2 });
-  } else {
-    const score = { type: "image", src: gauge(d.overall, d.overall === null ? "无评分" : "参考均分"), width: large ? 64 : 54, height: large ? 64 : 54 };
+      txt(d.overall === null ? "—" : String(d.overall), 25, "bold", scoreColor(d.overall)),
+      txt(d.overall === null ? "无评分" : "参考评分", 8, "medium", C.textSecondary),
+      txt(d.displayIP, d.ipv6 ? 10 : 13, "bold"),
+      txt(d.location, 8, "medium", C.textSecondary)
+    ], { gap: 1 });
+  } else if (large) {
+    const score = { type: "image", src: gauge(d.overall, d.overall === null ? "无评分" : "参考均分"), width: 64, height: 64 };
     const facts = stack("column", [
-      txt(d.displayIP, d.ipv6 ? 12 : large ? 18 : 15, "bold"),
+      txt(d.displayIP, d.ipv6 ? 12 : 18, "bold"),
       txt(d.location + " · " + (d.ipv6 ? "IPv6" : "IPv4"), 10, "medium", C.textSecondary),
       txt(d.network, 9, "medium", C.textTertiary)
     ], { gap: 4, flex: 1 });
-    identity = stack("row", [score, facts], { gap: 10, alignItems: "center", padding: large ? 12 : 9,
+    identity = stack("row", [score, facts], { gap: 10, alignItems: "center", padding: 12,
       backgroundColor: C.cardBg, borderRadius: 16, borderWidth: 0.5, borderColor: C.cardBorder });
+  } else {
+    const facts = stack("column", [
+      txt(d.displayIP, d.ipv6 ? 11 : 14, "bold"),
+      txt(d.location + " · " + (d.ipv6 ? "IPv6" : "IPv4"), 9, "medium", C.textSecondary)
+    ], { gap: 2, flex: 1 });
+    identity = stack("row", [txt(d.overall === null ? "—" : String(d.overall), 23, "bold", scoreColor(d.overall)), facts],
+      { gap: 9, alignItems: "center", padding: [5, 8], backgroundColor: C.cardBg, borderRadius: 12,
+        borderWidth: 0.5, borderColor: C.cardBorder });
   }
 
   const cards = small
-    ? card(d.sources.map(s => sourceRow(s, true)), { padding: [6, 8], gap: 5 })
-    : stack("row", d.sources.map(s => sourceCard(s, large ? 4 : 1, !large)), { gap: 8, flex: 1 });
+    ? card(d.sources.map(s => sourceRow(s, true)), { padding: [5, 8], gap: 4 })
+    : stack("row", d.sources.map(s => sourceCard(s, large ? 4 : 0, !large)), { gap: 6, flex: 1 });
   const footer = large
     ? stack("row", [txt(sourceStatus(d), 9, "medium", C.textTertiary, { flex: 1 }),
       txt(d.state + " · " + d.note, 9, "medium", C.textTertiary)], { gap: 6, alignItems: "center" })
-    : txt(small ? d.state + " · 仅供参考" : d.state + " · " + d.note, 9, "medium", C.textTertiary);
-  return { ...base, padding: small ? 11 : large ? 16 : [10, 12], gap: small ? 5 : large ? 9 : 7,
+    : txt(small ? d.state + " · 仅供参考" : d.state, 8, "medium", C.textTertiary);
+  return { ...base, padding: small ? 8 : large ? 16 : [7, 10], gap: small ? 3 : large ? 9 : 4,
     children: [header, identity, cards, footer] };
 }
 function gauge(value, label) {
