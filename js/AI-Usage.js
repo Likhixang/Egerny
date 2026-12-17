@@ -841,23 +841,15 @@ async function fetchAgyData(ctx, config) {
  * renderUsageWidget(ctx, snapshot, meta, options). See official widgets DSL documentation.
  */
 const UI_USAGE_COLORS = {
-  background: { light: '#F4F7FC', dark: '#0B1523' },
-  card: { light: 'rgba(255,255,255,0.88)', dark: 'rgba(24,42,63,0.86)' },
-  primary: { light: '#15243A', dark: '#F3F7FD' },
-  secondary: { light: '#52657D', dark: '#A5B5C9' },
-  neutral: { light: '#77879B', dark: '#7E91A8' },
-  good: { light: '#16794A', dark: '#58D696' },
-  warning: { light: '#A86107', dark: '#FFC166' },
-  danger: { light: '#B42332', dark: '#FF777A' },
-  accent: { light: '#286DC0', dark: '#76B6FF' },
+  background: { light: '#FCFBF8', dark: '#1B1C19' },
+  primary: { light: '#1D221C', dark: '#F3F4EE' },
+  secondary: { light: '#535951', dark: '#B9BEB3' },
+  neutral: { light: '#646960', dark: '#A1A79B' },
+  rule: { light: '#DEDFD7', dark: '#3B4138' },
+  good: { light: '#23694D', dark: '#8AD5AA' },
+  warning: { light: '#8A5109', dark: '#FFD085' },
+  danger: { light: '#AA2932', dark: '#FF999D' },
 };
-// Fixed neutral surfaces keep attention on usage status and quota values.
-function softGradient() {
-  return { type: 'linear', colors: [
-    { light: '#F8FAFE', dark: '#0C1A2A' }, { light: '#EDF3FC', dark: '#14263B' },
-    { light: '#E8EFF9', dark: '#0A1522' },
-  ], stops: [0, 0.54, 1], startPoint: { x: 0, y: 0 }, endPoint: { x: 1, y: 1 } };
-}
 
 const UI_USAGE_FAMILIES = ['systemSmall', 'systemMedium', 'systemLarge', 'systemExtraLarge', 'accessoryCircular', 'accessoryRectangular', 'accessoryInline'];
 
@@ -877,10 +869,11 @@ function uiUsageTextNode(text, size, color, weight, mono, lines) {
   const font = { size: size || 12, weight: weight || 'regular' };
   if (mono) font.family = 'Menlo';
   return { type: 'text', text: uiUsageText(text), font, textColor: color || UI_USAGE_COLORS.primary,
-    maxLines: lines || 1, minScale: 0.8 };
+    textAlign: 'left', maxLines: lines || 1, minScale: 0.8 };
 }
 function uiUsageStack(children, direction, gap, extra) {
-  return Object.assign({ type: 'stack', direction: direction || 'column', alignItems: 'start', gap: gap === undefined ? 4 : gap, children: children.filter(Boolean) }, extra || {});
+  return { type: 'stack', direction, alignItems: direction === 'row' ? 'center' : 'start', gap,
+    children: children.filter(Boolean), ...extra };
 }
 function uiUsageDate(timestamp, format, size) {
   const date = uiUsageISO(timestamp);
@@ -975,71 +968,97 @@ function uiUsageState(snapshot, options) {
   return { title: '暂无账号', detail: '未返回账号，请检查服务账号与权限', color: UI_USAGE_COLORS.neutral };
 }
 function uiUsageHeader(snapshot, meta, small) {
-  const children = [
-    { type: 'image', src: meta.logo || 'sf-symbol:chart.bar.xaxis', width: small ? 17 : 19, height: small ? 17 : 19, borderRadius: 5 },
-    uiUsageStack([uiUsageTextNode(meta.title, small ? 12 : 14, UI_USAGE_COLORS.primary, 'bold'),
-      ...(!small ? [uiUsageTextNode('AI USAGE  /  CONTROL DECK', 8, UI_USAGE_COLORS.accent, 'bold')] : [])], 'column', 1, { flex: 1 }),
-    ...(!small ? [uiUsageTextNode(`${snapshot.accounts.length} ACCOUNTS`, 8, UI_USAGE_COLORS.secondary, 'bold')] : []),
-  ];
-  return uiUsageStack(children, 'row', 7, { alignItems: 'center' });
+  const title = uiUsageTextNode(meta.title, small ? 15 : 17, UI_USAGE_COLORS.primary, 'bold');
+  const count = !small && snapshot.accounts.length > 0
+    ? uiUsageTextNode(`${snapshot.accounts.length} 个账号`, 10, UI_USAGE_COLORS.secondary) : null;
+  const logo = meta.logo ? { type: 'image', src: meta.logo, width: 14, height: 14, borderRadius: 3 } : null;
+  return uiUsageStack([{ ...title, flex: 1 }, count, logo], 'row', 6);
 }
 
-
-function uiUsageFreshness(snapshot, small) {
-  const size = small ? 8 : 9;
-  const date = uiUsageDate(snapshot.lastUpdated, 'relative', size);
-  return uiUsageStack([uiUsageTextNode(snapshot.stale ? '●  缓存' : '●  LIVE', size,
-    snapshot.stale ? UI_USAGE_COLORS.warning : UI_USAGE_COLORS.good, 'bold'), date], 'row', 4, { alignItems: 'center' });
+function uiUsageFreshness(snapshot) {
+  const date = uiUsageDate(snapshot.lastUpdated, 'relative', 10);
+  const label = snapshot.stale ? (date ? '缓存 · 更新于' : '缓存 · 时间未知') : (date ? '更新于' : '尚未更新');
+  return uiUsageStack([uiUsageTextNode(label, 10,
+    snapshot.stale ? UI_USAGE_COLORS.warning : UI_USAGE_COLORS.secondary), date], 'row', 4);
 }
 
+function uiUsageRule() {
+  return uiUsageStack([{ type: 'spacer' }], 'row', 0, { height: 1, backgroundColor: UI_USAGE_COLORS.rule });
+}
 
 function uiUsageProgress(metric, account) {
   if (!metric || metric.kind !== 'percent' || metric.remaining === null) return null;
   const risk = uiUsageRisk(metric, account);
   const segments = [];
-  if (metric.remaining > 0) segments.push(uiUsageStack([], 'row', 0, { flex: metric.remaining, height: 5, backgroundColor: risk.color, borderRadius: 2.5 }));
-  if (metric.remaining < 1) segments.push(uiUsageStack([], 'row', 0, { flex: 1 - metric.remaining, height: 5 }));
-  return uiUsageStack(segments, 'row', 0, { height: 5, backgroundColor: { light: '#DCE5F0', dark: '#2B3D52' }, borderRadius: 2.5 });
+  if (metric.remaining > 0) segments.push(uiUsageStack([], 'row', 0, { flex: metric.remaining, height: 3, backgroundColor: risk.color, borderRadius: 1.5 }));
+  if (metric.remaining < 1) segments.push(uiUsageStack([], 'row', 0, { flex: 1 - metric.remaining, height: 3 }));
+  return uiUsageStack(segments, 'row', 0, { height: 3, backgroundColor: UI_USAGE_COLORS.rule, borderRadius: 1.5 });
 }
 
+function uiUsageMetricDetail(metric) {
+  if (metric.resetAt !== null) return uiUsageStack([uiUsageTextNode('重置', 9, UI_USAGE_COLORS.secondary), uiUsageDate(metric.resetAt, 'relative', 9)], 'row', 3);
+  if (metric.detail) return uiUsageTextNode(metric.detail, 9, UI_USAGE_COLORS.secondary);
+  const used = metric.used !== null ? `已用 ${uiUsageFormatNumber(metric.used)}` : '';
+  const total = metric.total !== null ? `总量 ${uiUsageFormatNumber(metric.total)}` : '';
+  return used || total ? uiUsageTextNode([used, total].filter(Boolean).join(' · '), 9, UI_USAGE_COLORS.secondary) : null;
+}
 
-function uiUsageMetric(metric, account, size, showExtra) {
+function uiUsageMetric(metric, account, compact) {
   const risk = uiUsageRisk(metric, account);
-  const children = [uiUsageStack([Object.assign(uiUsageTextNode(metric.label, 10, UI_USAGE_COLORS.secondary, 'medium'), { flex: 1 }),
-    uiUsageTextNode(risk.text, 9, risk.color, 'semibold')], 'row', 4),
-    Object.assign(uiUsageTextNode(uiUsageValue(metric), size, risk.color, 'bold', true), { minScale: 0.55 }), uiUsageProgress(metric, account)];
-  if (showExtra) {
-    if (metric.resetAt !== null) children.push(uiUsageStack([uiUsageTextNode('重置', 9, UI_USAGE_COLORS.secondary), uiUsageDate(metric.resetAt, 'relative', 9)], 'row', 3));
-    else if (metric.detail) children.push(uiUsageTextNode(metric.detail, 9, UI_USAGE_COLORS.secondary));
-    else if (metric.used !== null || metric.total !== null) {
-      const used = metric.used !== null ? `已用 ${uiUsageFormatNumber(metric.used)}` : '';
-      const total = metric.total !== null ? `总量 ${uiUsageFormatNumber(metric.total)}` : '';
-      children.push(uiUsageTextNode([used, total].filter(Boolean).join(' · '), 9, UI_USAGE_COLORS.secondary, 'regular', true));
-    }
-  }
-  return uiUsageStack(children, 'column', 4, { flex: 1 });
+  const label = uiUsageTextNode(metric.label, 10, UI_USAGE_COLORS.secondary, 'medium');
+  const value = { ...uiUsageTextNode(uiUsageValue(metric), compact ? 15 : 20, risk.color, 'semibold', true), minScale: 0.65 };
+  const progress = uiUsageProgress(metric, account);
+  return uiUsageStack(compact
+    ? [uiUsageStack([{ ...label, flex: 1 }, value], 'row', 4), progress]
+    : [label, value, progress, uiUsageMetricDetail(metric)], 'column', 3, { flex: 1 });
 }
 
-
-function uiUsageCard(account, snapshot, count, family) {
+function uiUsageAccount(account, snapshot, family) {
   const small = family === 'systemSmall';
+  const medium = family === 'systemMedium';
+  const metrics = account.metrics.slice(0, small || medium ? 1 : 2);
+  const metric = metrics[0];
+  const name = uiUsageTextNode(account.email || account.name, small ? 11 : 12, UI_USAGE_COLORS.primary, 'semibold');
   const status = uiUsageStatus(account, snapshot.stale);
-  const metrics = account.metrics.slice(0, count);
-  const title = uiUsageTextNode(account.email || account.name, small ? 10 : 11, UI_USAGE_COLORS.primary, 'semibold');
-  const children = [uiUsageStack([Object.assign(title, { flex: 1 }), uiUsageTextNode(status.text.toUpperCase(), 8, status.color, 'bold')], 'row', 4)];
-  if (small && metrics[0]) {
-    const metric = metrics[0], risk = uiUsageRisk(metric, account);
-    children.push(uiUsageTextNode(metric.label.toUpperCase(), 8, UI_USAGE_COLORS.secondary, 'bold'));
-    children.push(Object.assign(uiUsageTextNode(uiUsageValue(metric), 29, risk.color, 'bold', true), { minScale: 0.55 }));
-    children.push(uiUsageProgress(metric, account));
-    if (metric.resetAt !== null) children.push(uiUsageStack([uiUsageTextNode('重置', 8, UI_USAGE_COLORS.secondary), uiUsageDate(metric.resetAt, 'relative', 8)], 'row', 2));
-  } else if (metrics.length) children.push(uiUsageStack(metrics.map(metric => uiUsageMetric(metric, account, count > 1 ? 18 : 24, true)), 'row', 10));
-  else children.push(uiUsageTextNode(account.status === 'disabled' ? '已禁用 · 无指标' : '暂无指标 · 未知', 13, UI_USAGE_COLORS.neutral, 'medium'));
-  if (account.error && !small) children.push(uiUsageTextNode(account.error, 9, UI_USAGE_COLORS.danger));
+  const statusText = uiUsageTextNode(status.text, 9, status.color, 'medium');
   const hidden = account.metrics.length - metrics.length;
-  if (hidden > 0) children.push(uiUsageTextNode(`另有 ${hidden} 项指标`, 9, UI_USAGE_COLORS.secondary));
-  return uiUsageStack(children, 'column', small ? 5 : 8, { padding: small ? 9 : 12, backgroundColor: UI_USAGE_COLORS.card,
-    borderRadius: 17, borderWidth: 0.5, borderColor: { light: 'rgba(47,91,138,0.14)', dark: 'rgba(147,194,244,0.14)' }, flex: 1 });
+  const more = hidden > 0 ? uiUsageTextNode(`另有 ${hidden} 项指标`, 9, UI_USAGE_COLORS.secondary) : null;
+
+  if (medium) {
+    const risk = uiUsageRisk(metric, account);
+    const meta = [metric ? metric.label : '暂无指标', hidden ? `+${hidden} 项` : ''].filter(Boolean).join(' · ');
+    const identity = uiUsageStack([name, uiUsageStack([
+      { ...uiUsageTextNode(meta, 10, UI_USAGE_COLORS.secondary), flex: 1 }, statusText,
+    ], 'row', 5)], 'column', 2, { flex: 2 });
+    const value = uiUsageStack([
+      { ...uiUsageTextNode(uiUsageValue(metric), 18, risk.color, 'semibold', true), textAlign: 'right', minScale: 0.65 },
+      uiUsageProgress(metric, account),
+      metric && uiUsageMetricDetail(metric),
+    ], 'column', 2, { alignItems: 'end', flex: 1 });
+    return uiUsageStack([identity, value], 'row', 12);
+  }
+
+  const heading = uiUsageStack([{ ...name, flex: 1 }, statusText], 'row', 6);
+  if (!metric) return uiUsageStack([heading, uiUsageTextNode('暂无指标 · 未知', 12, UI_USAGE_COLORS.neutral)], 'column', 4);
+  if (small) {
+    const risk = uiUsageRisk(metric, account);
+    const reset = metric.resetAt !== null ? uiUsageMetricDetail(metric) : null;
+    return uiUsageStack([heading, uiUsageTextNode(metric.label, 11, UI_USAGE_COLORS.secondary),
+      { ...uiUsageTextNode(uiUsageValue(metric), 28, risk.color, 'semibold', true), minScale: 0.6 },
+      uiUsageProgress(metric, account),
+      reset || more ? uiUsageStack([reset, more], 'row', 5) : null,
+    ], 'column', 3);
+  }
+  const compact = snapshot.accounts.length > (family === 'systemExtraLarge' ? 4 : 2);
+  return uiUsageStack([heading,
+    uiUsageStack(metrics.map(item => uiUsageMetric(item, account, compact)), 'row', 14, { alignItems: 'start' }),
+    account.error && !compact ? uiUsageTextNode(account.error, 9, UI_USAGE_COLORS.danger) : null, more,
+  ], 'column', 4);
+}
+
+function uiUsageLedger(accounts, snapshot, family) {
+  const rows = accounts.flatMap((account, index) => [index ? uiUsageRule() : null, uiUsageAccount(account, snapshot, family)]);
+  return uiUsageStack(rows, 'column', family === 'systemMedium' ? 4 : 6, { flex: 1 });
 }
 
 
@@ -1047,26 +1066,37 @@ function uiUsageLock(snapshot, meta, family, options) {
   const state = uiUsageState(snapshot, options), account = snapshot.accounts[0], metric = account && account.metrics[0];
   const status = account ? uiUsageStatus(account, snapshot.stale) : null, issue = uiUsageIssue(snapshot);
   const risk = metric ? uiUsageRisk(metric, account) : { color: UI_USAGE_COLORS.neutral, text: '未知' };
-  const hidden = snapshot.accounts.length > 1 ? ` +${snapshot.accounts.length - 1}` : '';
-  const hiddenMetrics = account && account.metrics.length > 1 ? ` +${account.metrics.length - 1}` : '';
-  const flags = [snapshot.stale ? '缓存' : '', issue ? 'PARTIAL' : '', status && status.text !== '就绪' && status.text !== '缓存' ? status.text : ''].filter(Boolean).join(' · ');
+  const flags = [snapshot.stale ? '缓存' : '', issue ? '部分失败' : '', status && status.text !== '就绪' && status.text !== '缓存' ? status.text : ''].filter(Boolean);
   const value = metric ? uiUsageValue(metric) : '—';
   if (family === 'accessoryInline') {
-    const label = state ? `${meta.title} · ${state.title}` : `${meta.title}  ${metric ? metric.label : '无指标'} ${value} ${risk.text}${hidden}${hiddenMetrics}${flags ? ` · ${flags}` : ''}`;
-    const children = [uiUsageTextNode(label, 11, state ? state.color : risk.color, 'medium', false)];
-    if (snapshot.stale) children.push(uiUsageDate(snapshot.lastUpdated, 'relative', 11) || uiUsageTextNode('更新时间未知', 11, UI_USAGE_COLORS.neutral));
-    return uiUsageStack(children, 'row', 3);
+    const label = state ? `${meta.title} · ${state.title}`
+      : [meta.title, value, flags[0] || metric?.label || '暂无指标'].join(' · ');
+    const children = [uiUsageTextNode(label, 11, state ? state.color : risk.color, 'medium')];
+    if (snapshot.stale) children.push(uiUsageDate(snapshot.lastUpdated, 'relative', 10));
+    return uiUsageStack(children, 'row', 4);
   }
-  if (family === 'accessoryCircular') return uiUsageStack([
-    uiUsageTextNode(state ? state.title : (flags || meta.title), 8, state ? state.color : UI_USAGE_COLORS.secondary, 'medium', false),
-    uiUsageTextNode(state ? '—' : value, 16, state ? state.color : risk.color, 'bold', true)], 'column', 1, { alignItems: 'center' });
-  const children = [uiUsageStack([uiUsageTextNode(meta.title, 9, UI_USAGE_COLORS.accent, 'bold'),
-    uiUsageTextNode(state ? state.title : `${account.email || account.name}${hidden}`, 10, state ? state.color : UI_USAGE_COLORS.primary, 'semibold', false)], 'column', 1)];
-  if (state) children.push(uiUsageTextNode(state.detail, 10, UI_USAGE_COLORS.secondary, 'regular', false, 2));
-  else children.push(uiUsageTextNode(metric ? `${metric.label}  ${value}  ·  ${risk.text}${hiddenMetrics}` : '暂无指标 · 未知', 12, risk.color, 'semibold', true));
-  if (snapshot.stale) children.push(uiUsageFreshness(snapshot, true));
-  else if (metric && metric.resetAt !== null) children.push(uiUsageStack([uiUsageTextNode('重置', 10, UI_USAGE_COLORS.secondary), uiUsageDate(metric.resetAt, 'relative', 10)], 'row', 3));
-  return uiUsageStack(children, 'column', 3);
+  if (family === 'accessoryCircular') {
+    const display = state ? '—' : value;
+    const label = state ? state.title : (flags[0] || metric?.label || '暂无指标');
+    return uiUsageStack([
+      { ...uiUsageTextNode(display, display.length > 6 ? 12 : 18, state ? state.color : risk.color, 'semibold', true), textAlign: 'center', minScale: 0.65 },
+      { ...uiUsageTextNode(label, 9, UI_USAGE_COLORS.secondary, 'medium'), textAlign: 'center' },
+    ], 'column', 1, { alignItems: 'center' });
+  }
+  const heading = uiUsageStack([
+    { ...uiUsageTextNode(meta.title, 11, UI_USAGE_COLORS.primary, 'bold'), flex: 1 },
+    state ? null : uiUsageTextNode(value, 14, risk.color, 'semibold', true),
+  ], 'row', 5);
+  const children = [heading];
+  if (state) {
+    children.push(uiUsageTextNode(state.title, 11, state.color, 'semibold'), uiUsageTextNode(state.detail, 10, UI_USAGE_COLORS.secondary));
+  } else {
+    children.push(uiUsageTextNode(metric ? `${metric.label} · ${risk.text}` : '暂无指标 · 未知', 10, UI_USAGE_COLORS.secondary));
+    if (snapshot.stale) children.push(uiUsageFreshness(snapshot));
+    else if (flags.length) children.push(uiUsageTextNode(flags[0], 10, UI_USAGE_COLORS.secondary));
+    else if (metric && metric.resetAt !== null) children.push(uiUsageMetricDetail(metric));
+  }
+  return uiUsageStack(children, 'column', 2);
 }
 
 
@@ -1084,32 +1114,37 @@ function renderUsageWidget(ctx, snapshot, meta, options) {
     root.children.push(uiUsageLock(data, provider, family, opts));
     return root;
   }
-  const small = family === 'systemSmall', medium = family === 'systemMedium', state = uiUsageState(data, opts);
-  root.backgroundGradient = softGradient();
-  root.padding = small ? 10 : medium ? [10, 12] : 15;
-  root.gap = small ? 7 : medium ? 7 : 9;
+  const small = family === 'systemSmall';
+  const medium = family === 'systemMedium';
+  const state = uiUsageState(data, opts);
+  root.backgroundColor = UI_USAGE_COLORS.background;
+  root.padding = small ? 12 : medium ? [10, 14] : 16;
+  root.gap = small || medium ? 6 : 8;
   root.children.push(uiUsageHeader(data, provider, small));
   if (state) {
-    root.children.push(uiUsageTextNode(state.title, small ? 17 : 20, state.color, 'bold'));
+    root.children.push(uiUsageTextNode(state.title, small ? 16 : 18, state.color, 'semibold'));
     root.children.push(uiUsageTextNode(state.detail, 11, UI_USAGE_COLORS.secondary, 'regular', false, small ? 2 : 3));
   } else {
     const limit = small ? 1 : medium ? 2 : family === 'systemLarge' ? 4 : 8;
-    const visible = data.accounts.slice(0, limit), metricCount = small || medium ? 1 : 2;
-    const cards = visible.map(account => uiUsageCard(account, data, metricCount, family));
-    if (small) root.children.push(cards[0]);
-    else if (medium) root.children.push(uiUsageStack(cards, 'row', 9, { flex: 1 }));
-    else {
-      const columns = family === 'systemExtraLarge' ? 4 : 2, rows = [];
-      for (let index = 0; index < cards.length; index += columns) rows.push(uiUsageStack(cards.slice(index, index + columns), 'row', 9, { flex: 1 }));
-      root.children.push(uiUsageStack(rows, 'column', 9, { flex: 1 }));
-    }
-    const hiddenAccounts = data.accounts.length - visible.length, issue = uiUsageIssue(data);
-    if (hiddenAccounts || issue) root.children.push(uiUsageTextNode([hiddenAccounts ? `+ ${hiddenAccounts} 个账号` : '', issue].filter(Boolean).join('  ·  '), 9,
-      issue ? UI_USAGE_COLORS.warning : UI_USAGE_COLORS.secondary, 'semibold'));
+    const visible = data.accounts.slice(0, limit);
+    if (small) root.children.push(uiUsageAccount(visible[0], data, family));
+    else if (family === 'systemExtraLarge' && visible.length > 1) {
+      const split = Math.ceil(visible.length / 2);
+      root.children.push(uiUsageStack([
+        uiUsageLedger(visible.slice(0, split), data, family),
+        uiUsageLedger(visible.slice(split), data, family),
+      ], 'row', 20, { alignItems: 'start', flex: 1 }));
+    } else root.children.push(uiUsageLedger(visible, data, family));
+
+    const hidden = data.accounts.length - visible.length;
+    const issue = uiUsageIssue(data);
+    if (hidden || issue) root.children.push(uiUsageTextNode([issue, hidden ? `另有 ${hidden} 个账号` : ''].filter(Boolean).join(' · '), 9,
+      issue ? UI_USAGE_COLORS.warning : UI_USAGE_COLORS.secondary, 'medium'));
   }
-  root.children.push(uiUsageFreshness(data, small));
+  root.children.push(uiUsageFreshness(data));
   return root;
 }
+
 const ADAPTERS = {
   cliproxyapi: fetchCLIProxyData,
   codex2api: fetchCodex2APIData,

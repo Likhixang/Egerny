@@ -304,6 +304,51 @@ test('全7尺寸真实指标/空数据/失败/缓存/打码状态返回合法原
   }
 });
 
+test('主屏和矩形锁屏标题是左侧首个元素，圆形锁屏则明确居中', async () => {
+  const snapshot = { accounts: [{ name: '主账号', status: 'ready', metrics: [] }] };
+  const meta = { title: 'CLIProxyAPI' };
+  for (const widgetFamily of ['systemSmall', 'systemMedium', 'systemLarge', 'systemExtraLarge', 'accessoryRectangular']) {
+    const widget = api.renderUsageWidget({ widgetFamily }, snapshot, meta, {});
+    const header = widgetFamily === 'accessoryRectangular' ? widget.children[0].children[0] : widget.children[0];
+    const title = header.children[0];
+    assert.equal(header.direction, 'row');
+    assert.equal(header.padding, undefined);
+    assert.equal(title.type, 'text');
+    assert.equal(title.text, 'CLIProxyAPI');
+    assert.equal(title.textAlign, 'left');
+    assert.doesNotMatch(flattenText(widget), /CONTROL DECK|ACCOUNTS|LIVE/);
+  }
+  const configuredBrand = await api.main(makeContext({ PROVIDER: 'CLIProxyAPI' }));
+  const [title, logo] = configuredBrand.children[0].children;
+  assert.equal(title.text, 'CLIProxyAPI');
+  assert.equal(title.textAlign, 'left');
+  assert.equal(logo.type, 'image');
+  const circle = api.renderUsageWidget({ widgetFamily: 'accessoryCircular' }, snapshot, meta, {});
+  assert.equal(circle.children[0].alignItems, 'center');
+  for (const text of circle.children[0].children) assert.equal(text.textAlign, 'center');
+});
+
+test('systemMedium uses two left-aligned account rows and separates current values', () => {
+  const accounts = [
+    { name: '主账号', status: 'ready', metrics: [{ label: '周配额', kind: 'percent', remaining: 0.5 }] },
+    { name: '次账号', status: 'ready', metrics: [{ label: '余额', kind: 'balance', remaining: 12, currency: 'USD' }] },
+    { name: '附加账号', status: 'ready', metrics: [] },
+  ];
+  const widget = api.renderUsageWidget({ widgetFamily: 'systemMedium' }, { accounts }, { title: 'Test' }, {});
+  const ledger = widget.children[1];
+  assert.equal(ledger.direction, 'column');
+  assert.equal(ledger.alignItems, 'start');
+  const [first, rule, second] = ledger.children;
+  assert.equal(rule.height, 1);
+  for (const [index, row] of [first, second].entries()) {
+    assert.equal(row.children[0].children[0].text, accounts[index].name);
+    assert.equal(row.children[0].children[0].textAlign, 'left');
+    assert.equal(row.children[1].children[0].textAlign, 'right');
+  }
+  assert.match(flattenText(widget), /50%.*USD 12.*另有 1 个账号/);
+  assert.doesNotMatch(flattenText(widget), /附加账号/);
+});
+
 test('systemSmall uses one account as a prominent quota hero without inventing a balance', () => {
   const metric={label:'7D 配额',kind:'percent',remaining:0.25,resetAt:Date.now()+3600000};
   const snapshot={accounts:[{name:'Codex 主账号',status:'ready',metrics:[metric,{label:'未知配额',kind:'percent',remaining:null}]}],lastUpdated:Date.now()};
