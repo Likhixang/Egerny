@@ -82,8 +82,19 @@ async function dnsForge(ctx, env) {
   const password = String(env.DNSFORGE_PASSWORD || "");
   if (!username || !password) return metric(null, null, "今日", "未配置账号");
   const base = SERVICES.dnsforge.origin + "/api/v1";
+  const publicConfig = await request(ctx, base + "/public/config");
+  const config = publicConfig.data;
+  const captchaEnabled = config.captcha?.enabled === true || config.captcha?.scenes?.login === true;
+  if (captchaEnabled) throw new Error("登录启用了交互验证码，暂不支持自动登录");
+  const body = { username, password, captcha: null };
+  if (config.terms_enabled === true) {
+    if (String(env.DNSFORGE_AGREE_TERMS || "").toLowerCase() !== "true") {
+      throw new Error(`请先阅读并同意用户协议 ${config.terms_version || ""}，再启用 DNSFORGE_AGREE_TERMS`);
+    }
+    body.agree_terms = true;
+  }
   const login = await request(ctx, base + "/auth/login", {
-    method: "POST", body: { username, password }, headers: { "Content-Type": "application/json" },
+    method: "POST", body, headers: { "Content-Type": "application/json" },
   });
   const token = login.data.tokens?.access_token;
   if (typeof token !== "string" || !token) throw new Error("登录响应缺少 access_token");

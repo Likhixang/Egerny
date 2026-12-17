@@ -11,6 +11,13 @@ env_schema:
     name: DNSForge 密码
     description: "DNSForge 控制台登录密码。"
     default_value: ""
+  DNSFORGE_AGREE_TERMS:
+    name: 同意 DNSForge 用户协议
+    description: "阅读当前协议后，明确同意才设为 true；默认 false，不会自动代表用户同意。"
+    options:
+      - "false"
+      - "true"
+    default_value: "false"
   XLXBK_USERNAME:
     name: XLXBK 用户名
     description: "XLXBK 管理面板登录用户名；留空则跳过该站。"
@@ -37,6 +44,7 @@ scriptings:
       env:
         DNSFORGE_USERNAME: ""
         DNSFORGE_PASSWORD: ""
+        DNSFORGE_AGREE_TERMS: "false"
         XLXBK_USERNAME: ""
         XLXBK_PASSWORD: ""
         YQIYA_EMAIL: ""
