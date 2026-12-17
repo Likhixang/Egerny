@@ -327,8 +327,9 @@ test('主屏 AI Usage 与 IPCheck 使用同一套底色、边距、标题和卡�
     assert.deepEqual(plain(usage.backgroundGradient), plain(ip.backgroundGradient));
     assert.deepEqual(plain(usage.padding), plain(ip.padding));
     assert.equal(usage.gap, ip.gap);
-    const [heading, summary, cards, footer] = usage.children;
-    const [ipHeading, ipSummary, ipCards] = ip.children;
+    const heading = usage.children[0], summary = usage.children[1];
+    const footer = usage.children.at(-1);
+    const [ipHeading] = ip.children;
     assert.deepEqual(surface(heading), surface(ipHeading));
     assert.deepEqual(plain(heading.children[1].font), plain(ipHeading.children[1].font));
     assert.deepEqual(plain(heading.children[1].textColor), plain(ipHeading.children[1].textColor));
@@ -336,11 +337,8 @@ test('主屏 AI Usage 与 IPCheck 使用同一套底色、边距、标题和卡�
     assert.equal(heading.children[1].textAlign, 'left');
     assert.equal(heading.children[2].type, 'spacer');
     assert.match(flattenText(summary), /CLIProxyAPI/);
-    if (widgetFamily === 'systemSmall') assert.deepEqual(surface(cards), { ...surface(ipCards), alignItems: 'start' });
-    else {
-      assert.deepEqual(surface(summary), { ...surface(ipSummary), alignItems: 'center' });
-      assert.deepEqual(surface(cards.children[0]), { ...surface(ipCards.children[0]), alignItems: 'start' });
-    }
+    assert.equal((JSON.stringify(usage).match(/50%/g) || []).length, 1);
+    assert.equal(usage.children.length, 3, 'omit an empty metrics card instead of filling space');
     assert.match(flattenText(footer), /更新于/);
     assert.doesNotMatch(flattenText(usage), /CONTROL DECK/);
   }
@@ -374,7 +372,7 @@ test('圆形锁屏只有已知百分比使用圆环，余额与未知值保留�
   ]) {
     const node = draw(metric).children[0];
     assert.equal(node.type, 'text');
-    assert.equal(node.text, value);
+    assert.equal(node.text, value === '—' ? '就绪' : value);
     assert.equal(node.textAlign, 'center');
   }
 });
@@ -385,17 +383,18 @@ test('小号首屏突出主配额，次要指标放在紧凑卡片内', () => {
   const widget = api.renderUsageWidget({ widgetFamily: 'systemSmall' },
     { accounts: [{ ...account, metrics }] }, provider, {});
   assert.match(flattenText(widget.children[1]), /25%.*周配额.*主账号/);
-  assert.match(flattenText(widget.children[2]), /账号状态.*余额.*USD 0.*[+]1 项/);
+  assert.match(flattenText(widget.children[2]), /账号状态.*余额.*USD 0/);
+  assert.doesNotMatch(flattenText(widget.children[2]), /未知配额|[+]1 项/);
   const unknown = api.renderUsageWidget({ widgetFamily: 'systemSmall' },
     { accounts: [{ ...account, metrics: [metrics[2]] }] }, provider, {});
-  assert.match(flattenText(unknown.children[1]), /—.*未知配额/);
-  assert.doesNotMatch(flattenText(unknown), /100%/);
+  assert.doesNotMatch(flattenText(unknown), /100%|未知配额|—/);
 });
 
 test('未知配额不出现100%，停用/过期账号不会显示绿色可用', () => {
   for(const status of ['unknown','disabled','error']){
     const snapshot={accounts:[{name:'fixture',status,metrics:[{label:'额度',kind:'percent',remaining:null}]}]};
     const widget=api.renderUsageWidget({},snapshot,{title:'Test'},{baseUrl:server});
-    assert.doesNotMatch(flattenText(widget),/100%|可用|就绪/); assert.match(flattenText(widget),/—/);
+    assert.doesNotMatch(flattenText(widget), /100%|可用|就绪/);
+    assert.match(flattenText(widget), /未知|已禁用|异常/);
   }
 });
