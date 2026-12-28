@@ -1,4 +1,5 @@
 #!name=Skip Proxy And Real-IP Lists
+#!icon=https://raw.githubusercontent.com/Likhixang/Egerny/main/icons/SkipProxy.png
 #!desc=跳过部分应用的代理检测
 
 [Rule]

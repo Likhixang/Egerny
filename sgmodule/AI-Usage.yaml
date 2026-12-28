@@ -1,4 +1,5 @@
 name: "AI Usage 聚合监控"
+icon: https://raw.githubusercontent.com/Likhixang/Egerny/main/icons/AI-Usage.png
 manual: https://raw.githubusercontent.com/Likhixang/Egerny/main/markdown/AI-Usage.md
 description: "按平台展示真实配额、余额和账号状态：CLIProxyAPI、Codex2API、AxonHub、Sub2API、New API、DeepSeek、Agy Tools。缺失数据不补成 100%，支持深浅色和主屏/锁屏尺寸。"
 

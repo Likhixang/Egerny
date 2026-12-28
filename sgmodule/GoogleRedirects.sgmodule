@@ -1,4 +1,5 @@
 #!name=Google全服务重定向
+#!icon=https://raw.githubusercontent.com/Likhixang/Egerny/main/icons/GoogleRedirects.png
 #!desc=将 Google.cn 的所有服务（搜索、地图、翻译等）重定向至 .com，解决区域限制问题。
 #!date=2026-01-16 20:46:00
 # 修复重定向过多

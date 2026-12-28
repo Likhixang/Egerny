@@ -1,4 +1,5 @@
 #!name=DNSForge 签到
+#!icon=https://raw.githubusercontent.com/Likhixang/Egerny/main/icons/forgecheck.png
 #!desc=DNSForge 每日签到：随机候选时间、令牌刷新、失败重试。先在本机模块参数填写凭据；无需 MITM。
 #!category=每日签到
 #!homepage=https://github.com/Likhixang/Egerny

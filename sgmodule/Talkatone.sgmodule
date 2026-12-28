@@ -1,7 +1,7 @@
 #!name = Talkatone
 #!desc = Talkatone 日常使用分流，插件内选择代理指向策略组，默认Proxy。
 #!author = 原作者@LowerTop @YunS 修改@Li_Khixang
-#!icon = https://raw.githubusercontent.com/lige47/QuanX-icon-rule/refs/heads/main/icon/talkatone.png
+#!icon = https://raw.githubusercontent.com/lige47/lige_icon/main/icon/04ProxySoft/talkatone.png
 #!arguments=Proxy:Proxy
 #!arguments-desc=Proxy: 选择策略组,默认Proxy.
 [Rule]
