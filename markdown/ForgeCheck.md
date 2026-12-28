@@ -1,4 +1,4 @@
-# DNSForge 签到（forgecheck）
+# DNSForge 签到（ForgeCheck）
 
 Egern 使用的 Surge 兼容模块，沿用本仓库 `.sgmodule` + 独立 JavaScript 的组织方式。
 这不是 Reka `.rkmod`，也不是粘贴到 Egern 原生脚本编辑器的 `export default` 脚本。
@@ -8,7 +8,7 @@ Egern 使用的 Surge 兼容模块，沿用本仓库 `.sgmodule` + 独立 JavaSc
 在 Egern 的模块页面添加以下 URL：
 
 ```text
-https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/forgecheck.sgmodule
+https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/ForgeCheck.sgmodule
 ```
 
 启用模块后，在本机模块参数中填写凭据。不需要开启 MITM，也不需要安装证书。
@@ -42,7 +42,7 @@ https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/forgecheck.sgmo
 - 到达随机目标前直接退出；目标后首次成功签到即记为当天完成。
 - 某次请求失败时，不写入当天完成标记；后续候选点可以重试。
 - 若当天目标及其后的所有触发点都错过，不保证补签；依赖 Egern 实际调度与网络可用性。
-- `forgecheck-manual` 不等待随机时间，但仍尊重每日完成标记和正在运行标记。
+- `ForgeCheck-manual` 不等待随机时间，但仍尊重每日完成标记和正在运行标记。
 - 五字段和带秒的六字段 Cron 均支持数字、`*`、范围、逗号和步长；不支持月份或星期英文名。
 - 六字段计划仍按分钟选随机目标，以该分钟内最早的候选秒为门槛。
 - 服务器响应为已签到或未开启签到时，也会记为当天已处理。
