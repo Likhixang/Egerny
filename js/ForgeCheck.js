@@ -165,9 +165,7 @@
       String(now.getMonth() + 1).padStart(2, "0"),
       String(now.getDate()).padStart(2, "0"),
     ].join("-");
-    if ($persistentStore.read(DONE_KEY) === dayKey) {
-      return manual ? notify("DNSForge 签到", "今天已经处理过签到。") : undefined;
-    }
+    if (!manual && $persistentStore.read(DONE_KEY) === dayKey) return;
     const cron = (args.CRON || DEFAULT_CRON).trim();
     const defaultSchedule = !manual && cron === DEFAULT_CRON;
     if (!manual) {
@@ -189,7 +187,6 @@
     store(CLAIM_KEY, Date.now() + CLAIM_TTL);
     claimed = true;
     if (defaultSchedule) store(RETRY_KEY, Date.now() + RETRY_INTERVAL);
-    const initialRefreshToken = $persistentStore.read(TOKEN_KEY) || args.REFRESH_TOKEN;
 
     async function login() {
       if (!args.USERNAME || !args.PASSWORD) {
@@ -208,22 +205,24 @@
     }
 
     let tokens;
-    if (initialRefreshToken) {
+    let usedRefreshToken;
+    for (const candidate of new Set([$persistentStore.read(TOKEN_KEY), args.REFRESH_TOKEN])) {
+      if (!candidate) continue;
       try {
         tokens = await request("post", "/auth/refresh", {
-          refresh_token: initialRefreshToken,
+          refresh_token: candidate,
         });
+        usedRefreshToken = candidate;
+        break;
       } catch (error) {
         if (error.status !== 401 && error.status !== 403) throw error;
-        tokens = await login();
       }
-    } else {
-      tokens = await login();
     }
+    if (!tokens) tokens = await login();
     if (!tokens.access_token) {
       throw new Error("获取登录态失败：响应中没有 access_token");
     }
-    const refreshToken = tokens.refresh_token || initialRefreshToken;
+    const refreshToken = tokens.refresh_token || usedRefreshToken;
     if (refreshToken) store(TOKEN_KEY, refreshToken);
     const headers = { Authorization: `Bearer ${tokens.access_token}` };
     const status = await request("get", "/me/checkin", undefined, headers);
