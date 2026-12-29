@@ -14,6 +14,34 @@ env_schema:
   GROUPS:
     name: "加入测试的策略组"
     description: "填写手动选择策略组的组名，不是节点名。多个组用英文逗号分隔，最多 8 个。"
+  SHOW_ENTRY_IP:
+    name: "入口 · IP 地址"
+    options: ["true", "false"]
+    default_value: "true"
+  SHOW_ENTRY_GEO:
+    name: "入口 · 归属地"
+    description: "国家/地区、国家/地区代码和大洲。"
+    options: ["true", "false"]
+    default_value: "true"
+  SHOW_ENTRY_ASN:
+    name: "入口 · ASN 信息"
+    description: "ASN 编号、AS 组织和 AS 域名。"
+    options: ["true", "false"]
+    default_value: "true"
+  SHOW_EXIT_IP:
+    name: "出口 · IP 地址"
+    options: ["true", "false"]
+    default_value: "true"
+  SHOW_EXIT_GEO:
+    name: "出口 · 归属地"
+    description: "国家/地区、国家/地区代码和大洲。"
+    options: ["true", "false"]
+    default_value: "true"
+  SHOW_EXIT_ASN:
+    name: "出口 · ASN 信息"
+    description: "ASN 编号、AS 组织和 AS 域名。"
+    options: ["true", "false"]
+    default_value: "true"
   DEBUG:
     name: "调试信息"
     description: "显示匹配方式、各组探测结果和耗时。"

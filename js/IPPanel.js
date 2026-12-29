@@ -105,13 +105,26 @@ function saveState(ctx, entry, probes, selected, state, now) {
   try { ctx.storage?.setJSON(stateKey, { at: now, snapshot, last }); } catch {}
 }
 
-function addAddress(body, label, address, data) {
-  body[`${label} IP`] = address;
+function displaySettings(env, side) {
+  return {
+    ip: env[`SHOW_${side}_IP`] !== 'false',
+    geo: env[`SHOW_${side}_GEO`] !== 'false',
+    asn: env[`SHOW_${side}_ASN`] !== 'false',
+  };
+}
+
+function addAddress(body, label, address, data, fields) {
+  if (fields.ip) body[`${label} IP`] = address;
   if (!data) return;
-  const country = [data.country, data.country_code].filter(Boolean).join(' · ');
-  if (country) body[`${label}归属`] = country;
-  for (const [field, key] of [['大洲', 'continent'], [' ASN', 'asn'], [' AS 组织', 'as_name'], [' AS 域名', 'as_domain']]) {
-    if (typeof data[key] === 'string' && data[key]) body[label + field] = data[key];
+  if (fields.geo) {
+    const country = [data.country, data.country_code].filter(Boolean).join(' · ');
+    if (country) body[`${label}归属`] = country;
+    if (typeof data.continent === 'string' && data.continent) body[`${label}大洲`] = data.continent;
+  }
+  if (fields.asn) {
+    for (const [field, key] of [[' ASN', 'asn'], [' AS 组织', 'as_name'], [' AS 域名', 'as_domain']]) {
+      if (typeof data[key] === 'string' && data[key]) body[label + field] = data[key];
+    }
   }
 }
 
@@ -119,49 +132,74 @@ export default async function (ctx) {
   const match = trigger.exec(ctx.request.url);
   if (ctx.request.method !== 'GET' || !match) return;
   const started = Date.now();
-  const token = (ctx.env?.IPINFO_TOKEN ?? '').trim();
-  if (!token) return panel(ctx, { '提示': '请在模块设置中填写你自己的 IPinfo Token。' });
+  const env = ctx.env ?? {};
+  const entryFields = displaySettings(env, 'ENTRY');
+  const exitFields = displaySettings(env, 'EXIT');
+  const lookupEntry = entryFields.geo || entryFields.asn;
+  const showExit = exitFields.ip || exitFields.geo || exitFields.asn;
+  if (!entryFields.ip && !lookupEntry && !showExit) {
+    return panel(ctx, { '提示': '入口和出口的展示项均已关闭。' });
+  }
 
   let ip = '';
   try { ip = decodeURIComponent(match[1]).replace(/^\[([\da-f:.]+)\]$/i, '$1'); } catch {}
   const entryKey = ipKey(ip);
   if (!entryKey) return panel(ctx, { '提示': '未取得有效的节点 IP，请检查「IP 信息 URL」。' });
 
-  const policies = [...new Set((ctx.env?.GROUPS ?? '').split(/[,，\n]+/).map((name) => name.trim()).filter(Boolean))].slice(0, 8);
+  const policies = showExit
+    ? [...new Set((env.GROUPS ?? '').split(/[,，\n]+/).map((name) => name.trim()).filter(Boolean))].slice(0, 8)
+    : [];
+  const token = (env.IPINFO_TOKEN ?? '').trim();
+  const body = {};
+  if (!token && (lookupEntry || policies.length)) {
+    if (entryFields.ip) body['入口 IP'] = ip;
+    body['提示'] = '请在模块设置中填写你自己的 IPinfo Token。';
+    return panel(ctx, body);
+  }
+
   const [entry, ...probes] = await Promise.all([
-    lookup(ctx, token, ip),
+    lookupEntry ? lookup(ctx, token, ip) : null,
     ...policies.map((policy) => lookup(ctx, token, 'me', policy)),
   ]);
   const state = policies.length ? loadState(ctx) : {};
   const now = Date.now();
-  const selected = policies.length ? chooseGroups(entryKey, probes, state, now) : { mode: '未配置策略组' };
-  if (policies.length && probes.some((probe) => probe.key)) saveState(ctx, entryKey, probes, selected, state, now);
+  const selected = policies.length
+    ? chooseGroups(entryKey, probes, state, now)
+    : { mode: showExit ? '未配置策略组' : '出口展示已关闭' };
+  if (probes.some((probe) => probe.key)) saveState(ctx, entryKey, probes, selected, state, now);
 
-  const body = {};
   const exit = selected.groups?.[0];
   if (exit) body['策略组'] = selected.groups.map((probe) => probe.policy).join(' / ');
-  addAddress(body, '入口', ip, entry.key === entryKey ? entry.data : null);
+  addAddress(body, '入口', ip, entry?.data, entryFields);
   if (exit) {
-    addAddress(body, '出口', exit.data.ip, exit.data);
+    addAddress(body, '出口', exit.data.ip, exit.data, exitFields);
     if (selected.mode !== '入口 IP 匹配') body['匹配方式'] = selected.mode;
   }
-  if (entry.error === '认证失败' && !probes.some((probe) => probe.key)) {
+
+  const results = entry ? [entry, ...probes] : probes;
+  if (results.some((result) => result.error === '认证失败') && !results.some((result) => result.key)) {
     body['提示'] = '认证失败，请检查模块设置中的 IPinfo Token。';
   } else {
-    if (!entry.data) body['入口查询'] = entry.error;
-    if (!policies.length) body['提示'] = '请在模块设置中填写要查询的手动选择策略组。';
+    if (entry?.error) body['入口查询'] = entry.error;
+    if (showExit && !policies.length) body['提示'] = '请在模块设置中填写要查询的手动选择策略组。';
     else if (selected.conflicts) {
       body['冲突策略组'] = selected.conflicts.map((probe) => probe.policy).join(' / ');
       body['提示'] = '多个策略组的出口同时变化，请只切换一个策略组后重试。';
-    } else if (!exit) {
+    } else if (showExit && !exit) {
       body['提示'] = selected.mode === '未测得出口'
         ? '未测得策略组出口，请检查组名和节点连通性。'
         : '未匹配到出口。首次查看会记录当前出口；请切到目标节点后再打开 IP 信息。';
     }
   }
-  if (/^(true|开启|1)$/i.test(ctx.env?.DEBUG ?? '')) {
-    const detail = probes.map((probe) => `${probe.policy}：${probe.data?.ip ?? probe.error}（${probe.elapsed} ms）`);
-    body['调试'] = [`${selected.mode} · ${Date.now() - started} ms`, `入口查询：${entry.error ?? '成功'}（${entry.elapsed} ms）`, ...detail].join('\n');
+  if (!Object.keys(body).length) body['提示'] = '未取得所选展示项。';
+  if (/^(true|开启|1)$/i.test(env.DEBUG ?? '')) {
+    const lines = [`${selected.mode} · ${Date.now() - started} ms`];
+    if (entry) lines.push(`入口查询：${entry.error ?? '成功'}（${entry.elapsed} ms）`);
+    for (const probe of probes) {
+      const status = probe.error ?? (exitFields.ip ? probe.data.ip : '成功');
+      lines.push(`${probe.policy}：${status}（${probe.elapsed} ms）`);
+    }
+    body['调试'] = lines.join('\n');
   }
   return panel(ctx, body);
 }
