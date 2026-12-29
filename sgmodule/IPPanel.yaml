@@ -3,7 +3,7 @@ description: |-
   用 IPinfo Lite 查询节点入口与策略组出口的国家/地区、大洲和 ASN 信息。
   请在模块设置中填写你自己的 IPinfo Token 和要查询的手动选择策略组。
   将 Egern 的「IP 信息 URL」设为：http://api.ipinfo.io/lite/${ip}?egern=ip-panel
-  切到目标节点后打开 IP 信息。无法匹配当前节点时，按组显示已测得的出口。
+  将要检测的手动选择组切到目标节点，再打开 IP 信息。出口按组显示，不会自动绑定到正在查看的节点。
   数据来源：https://ipinfo.io/lite
 icon: "globe"
 
@@ -44,7 +44,7 @@ env_schema:
     default_value: "true"
   DEBUG:
     name: "调试信息"
-    description: "显示匹配方式、各组探测结果和耗时。"
+    description: "显示各组探测结果和耗时。"
     options: ["true", "false"]
     default_value: "false"
 

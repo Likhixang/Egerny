@@ -1,8 +1,5 @@
 const trigger = /^http:\/\/api\.ipinfo\.io\/lite\/([^/?#]+)\?egern=ip-panel$/;
 const api = 'https://api.ipinfo.io/lite/';
-const stateKey = 'ippanel-policy-state';
-const snapshotMs = 30 * 60 * 1000;
-const repeatMs = 30 * 1000;
 
 function panel(ctx, body) {
   return ctx.respond({
@@ -68,43 +65,6 @@ async function lookup(ctx, token, target, policy) {
   }
 }
 
-function loadState(ctx) {
-  try { return ctx.storage?.getJSON(stateKey) ?? {}; } catch { return {}; }
-}
-
-function chooseGroups(entryKey, probes, state, now) {
-  const working = probes.filter((probe) => probe.key);
-  const exact = working.filter((probe) => probe.key === entryKey);
-  if (exact.length) return { mode: '入口 IP 匹配', groups: exact };
-
-  const previous = new Map(state.snapshot ?? []);
-  const changed = !state.at || now - state.at > snapshotMs ? [] : working.filter((probe) => {
-    const old = previous.get(probe.policy);
-    return old && old !== probe.key;
-  });
-  const distinct = new Set(changed.map((probe) => probe.key));
-  if (distinct.size > 1) return { mode: '多个出口同时变化', conflicts: changed };
-  if (changed.length) return { mode: '按出口变化匹配', groups: changed };
-
-  const last = state.last;
-  if (last?.entry === entryKey && now - last.at <= repeatMs) {
-    const repeated = working.filter((probe) => last.policies.includes(probe.policy) && probe.key === last.exit);
-    if (repeated.length) return { mode: '沿用最近匹配', groups: repeated };
-  }
-  return { mode: working.length ? '未匹配' : '未测得出口' };
-}
-
-function saveState(ctx, entry, probes, selected, state, now) {
-  let last;
-  if (selected.mode === '沿用最近匹配') {
-    last = state.last;
-  } else if (selected.groups) {
-    last = { entry, exit: selected.groups[0].key, policies: selected.groups.map((probe) => probe.policy), at: now };
-  }
-  const snapshot = probes.filter((probe) => probe.key).map((probe) => [probe.policy, probe.key]);
-  try { ctx.storage?.setJSON(stateKey, { at: now, snapshot, last }); } catch {}
-}
-
 function displaySettings(env, side) {
   return {
     ip: env[`SHOW_${side}_IP`] !== 'false',
@@ -143,8 +103,7 @@ export default async function (ctx) {
 
   let ip = '';
   try { ip = decodeURIComponent(match[1]).replace(/^\[([\da-f:.]+)\]$/i, '$1'); } catch {}
-  const entryKey = ipKey(ip);
-  if (!entryKey) return panel(ctx, { '提示': '未取得有效的节点 IP，请检查「IP 信息 URL」。' });
+  if (!ipKey(ip)) return panel(ctx, { '提示': '未取得有效的节点 IP，请检查「IP 信息 URL」。' });
 
   const policies = showExit
     ? [...new Set((env.GROUPS ?? '').split(/[,，\n]+/).map((name) => name.trim()).filter(Boolean))].slice(0, 8)
@@ -161,23 +120,10 @@ export default async function (ctx) {
     lookupEntry ? lookup(ctx, token, ip) : null,
     ...policies.map((policy) => lookup(ctx, token, 'me', policy)),
   ]);
-  const state = policies.length ? loadState(ctx) : {};
-  const now = Date.now();
-  const selected = policies.length
-    ? chooseGroups(entryKey, probes, state, now)
-    : { mode: showExit ? '未配置策略组' : '出口展示已关闭' };
   const measured = probes.filter((probe) => probe.key);
-  if (measured.length) saveState(ctx, entryKey, probes, selected, state, now);
-
-  const exit = selected.groups?.[0];
-  if (exit) body['策略组'] = selected.groups.map((probe) => probe.policy).join(' / ');
   addAddress(body, '入口', ip, entry?.data, entryFields);
-  if (exit) {
-    addAddress(body, '出口', exit.data.ip, exit.data, exitFields);
-    if (selected.mode !== '入口 IP 匹配') body['匹配方式'] = selected.mode;
-  } else if (measured.length) {
-    body['出口来源'] = '以下为各策略组当前选中节点的出口，未确认与所查看的节点对应。';
-    if (selected.conflicts) body['冲突策略组'] = selected.conflicts.map((probe) => probe.policy).join(' / ');
+  if (measured.length) {
+    body['出口来源'] = '按策略组实测，不代表当前查看节点的出口。';
     for (const probe of measured) {
       addAddress(body, `出口［${probe.policy}］`, probe.data.ip, probe.data, exitFields);
     }
@@ -193,7 +139,7 @@ export default async function (ctx) {
   }
   if (!Object.keys(body).length) body['提示'] = '未取得所选展示项。';
   if (/^(true|开启|1)$/i.test(env.DEBUG ?? '')) {
-    const lines = [`${selected.mode} · ${Date.now() - started} ms`];
+    const lines = [`策略组探测 · ${Date.now() - started} ms`];
     if (entry) lines.push(`入口查询：${entry.error ?? '成功'}（${entry.elapsed} ms）`);
     for (const probe of probes) {
       const status = probe.error ?? (exitFields.ip ? probe.data.ip : '成功');
