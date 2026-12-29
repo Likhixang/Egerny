@@ -11,6 +11,10 @@
   const TOKEN_KEY = "dnsforge.refresh_token";
   const REQUEST_TIMEOUT = 20000;
   const CLAIM_TTL = 180000;
+  const DEFAULT_CRON = "* 8-22 * * *";
+  const PLAN_KEY = "dnsforge.checkin.plan";
+  const RETRY_KEY = "dnsforge.checkin.retry_after";
+  const RETRY_INTERVAL = 15 * 60 * 1000;
   let claimed = false;
 
   function notify(title, body) {
@@ -69,7 +73,10 @@
     return values.size ? values : null;
   }
 
-  function dailyTarget(cron, now) {
+  function dailyTarget(cron, now, dayKey) {
+    const prefix = `${dayKey}|${cron}|`;
+    const saved = $persistentStore.read(PLAN_KEY);
+    if (saved && saved.startsWith(prefix)) return Number(saved.slice(prefix.length));
     const fields = cron.trim().split(/\s+/);
     if (fields.length !== 5 && fields.length !== 6) {
       throw new Error("CRON 必须为五字段或六字段表达式");
@@ -96,28 +103,18 @@
       : dayMatches || weekdayMatches;
     if (!months.has(now.getMonth() + 1) || !dateMatches) return null;
 
-    // Preserve the original minute-based random choice and 30-day seed cycle.
     const candidates = [];
     for (const hour of hours) {
       for (const minute of minutes) candidates.push(hour * 60 + minute);
     }
     candidates.sort((left, right) => left - right);
-    const dayNumber = Math.floor(
-      Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000,
-    );
-    const cycleDay = ((dayNumber % 30) + 30) % 30;
-    let seed = 2166136261;
-    const text = `${cron}|${cycleDay}`;
-    for (let index = 0; index < text.length; index += 1) {
-      seed ^= text.charCodeAt(index);
-      seed = Math.imul(seed, 16777619);
-    }
-    let value = ((seed >>> 0) + 0x6d2b79f5) >>> 0;
-    value = Math.imul(value ^ (value >>> 15), value | 1);
-    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
-    const random = ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-    const minute = candidates[Math.floor(random * candidates.length)];
-    return minute * 60 + (sixFields ? Math.min(...seconds) : 0);
+    const minute = candidates[Math.floor(Math.random() * candidates.length)];
+    const second = sixFields ? Math.min(...seconds) : cron === DEFAULT_CRON ? Math.floor(Math.random() * 60) : 0;
+    const target = minute * 60 + second;
+    store(PLAN_KEY, `${prefix}${target}`);
+    const time = [Math.floor(minute / 60), minute % 60, second].map(n => String(n).padStart(2, "0")).join(":");
+    console.log(`DNSForge 今日计划签到：${time}`);
+    return target;
   }
 
   function request(method, path, body, headers = {}) {
@@ -171,11 +168,18 @@
     if ($persistentStore.read(DONE_KEY) === dayKey) {
       return manual ? notify("DNSForge 签到", "今天已经处理过签到。") : undefined;
     }
+    const cron = (args.CRON || DEFAULT_CRON).trim();
+    const defaultSchedule = !manual && cron === DEFAULT_CRON;
     if (!manual) {
-      const cron = args.CRON || "*/15 8-22 * * *";
-      const target = dailyTarget(cron, now);
+      if (defaultSchedule && Number($persistentStore.read(RETRY_KEY) || 0) > Date.now()) return;
+      const target = dailyTarget(cron, now, dayKey);
       const current = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-      if (target === null || current < target) return;
+      if (target === null) return;
+      if (current < target) {
+        if (!defaultSchedule || Math.floor(current / 60) !== Math.floor(target / 60)) return;
+        await new Promise(resolve => setTimeout(resolve, (target - current) * 1000 - now.getMilliseconds()));
+        if ($persistentStore.read(DONE_KEY) === dayKey) return;
+      }
     }
 
     // Best-effort overlap guard, not an atomic lock. An interrupted run expires.
@@ -184,6 +188,7 @@
     }
     store(CLAIM_KEY, Date.now() + CLAIM_TTL);
     claimed = true;
+    if (defaultSchedule) store(RETRY_KEY, Date.now() + RETRY_INTERVAL);
     const initialRefreshToken = $persistentStore.read(TOKEN_KEY) || args.REFRESH_TOKEN;
 
     async function login() {

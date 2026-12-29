@@ -18,7 +18,7 @@ https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/ForgeCheck.sgmo
 
 | 参数 | 用途 | 默认值 |
 | --- | --- | --- |
-| `CRON` | 定时任务候选计划 | `*/15 8-22 * * *` |
+| `CRON` | 定时任务候选计划 | `* 8-22 * * *` |
 | `REFRESH_TOKEN` | 初始刷新令牌，可不填 | 空 |
 | `USERNAME` | 登录用户名，可作为令牌失效后的备用 | 空 |
 | `PASSWORD` | 登录密码，与用户名一起填写 | 空 |
@@ -37,17 +37,17 @@ https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/ForgeCheck.sgmo
 
 ## 运行逻辑
 
-- 默认每天 08:00–22:45 每 15 分钟触发一次；并非每次都签到。
-- 根据本地日期和 Cron 表达式选择当天的一个候选分钟，保留原脚本的 30 天种子循环。
-- 到达随机目标前直接退出；目标后首次成功签到即记为当天完成。
-- 某次请求失败时，不写入当天完成标记；后续候选点可以重试。
+- 默认每天 08:00–22:59 每分钟检查一次；只有到达当天随机抽中的时、分、秒，才会发起请求。
+- 每天独立抽取一个时间，保存在本机，同一天重新启动不会重抽；计划时间会记录在脚本日志中。
+- 错过随机时间时，可在当天后续候选点补签；完成后当天不再发送请求。
+- 默认计划下，两次定时尝试至少相隔 15 分钟，失败不写入当天完成标记。自定义 Cron 仍按其候选点重试。
 - 若当天目标及其后的所有触发点都错过，不保证补签；依赖 Egern 实际调度与网络可用性。
 - `ForgeCheck-manual` 不等待随机时间，但仍尊重每日完成标记和正在运行标记。
 - 五字段和带秒的六字段 Cron 均支持数字、`*`、范围、逗号和步长；不支持月份或星期英文名。
 - 六字段计划仍按分钟选随机目标，以该分钟内最早的候选秒为门槛。
 - 服务器响应为已签到或未开启签到时，也会记为当天已处理。
 
-模块及请求超时分别是 120 秒和 20 秒。异常中断后的运行标记最多保留 3 分钟。
+定时脚本超时 180 秒，手动脚本超时 120 秒，单次请求超时 20 秒。异常中断后的运行标记最多保留 3 分钟。
 运行标记是尽力避免重入的保护，不是跨运行原子锁。
 同一个账号不要同时启用旧签到定时任务和此模块，避免重复请求。
 
@@ -58,6 +58,8 @@ https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/ForgeCheck.sgmo
 - `dnsforge.refresh_token`：最新刷新令牌。
 - `dnsforge.checkin.done_date`：当天已处理标记。
 - `dnsforge.checkin.claim_until`：正在运行标记的到期时间。
+- `dnsforge.checkin.plan`：当日随机签到时间。
+- `dnsforge.checkin.retry_after`：默认计划下下次允许尝试的时间。
 
 不再使用原脚本会锁住全天的 `dnsforge.checkin.claim_date`。
 虽然刷新令牌和完成标记沿用原来的键名，但不能假定 Egern 原生 `ctx.storage`
