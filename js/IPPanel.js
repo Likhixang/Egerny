@@ -166,7 +166,8 @@ export default async function (ctx) {
   const selected = policies.length
     ? chooseGroups(entryKey, probes, state, now)
     : { mode: showExit ? '未配置策略组' : '出口展示已关闭' };
-  if (probes.some((probe) => probe.key)) saveState(ctx, entryKey, probes, selected, state, now);
+  const measured = probes.filter((probe) => probe.key);
+  if (measured.length) saveState(ctx, entryKey, probes, selected, state, now);
 
   const exit = selected.groups?.[0];
   if (exit) body['策略组'] = selected.groups.map((probe) => probe.policy).join(' / ');
@@ -174,6 +175,12 @@ export default async function (ctx) {
   if (exit) {
     addAddress(body, '出口', exit.data.ip, exit.data, exitFields);
     if (selected.mode !== '入口 IP 匹配') body['匹配方式'] = selected.mode;
+  } else if (measured.length) {
+    body['出口来源'] = '以下为各策略组当前选中节点的出口，未确认与所查看的节点对应。';
+    if (selected.conflicts) body['冲突策略组'] = selected.conflicts.map((probe) => probe.policy).join(' / ');
+    for (const probe of measured) {
+      addAddress(body, `出口［${probe.policy}］`, probe.data.ip, probe.data, exitFields);
+    }
   }
 
   const results = entry ? [entry, ...probes] : probes;
@@ -182,14 +189,7 @@ export default async function (ctx) {
   } else {
     if (entry?.error) body['入口查询'] = entry.error;
     if (showExit && !policies.length) body['提示'] = '请在模块设置中填写要查询的手动选择策略组。';
-    else if (selected.conflicts) {
-      body['冲突策略组'] = selected.conflicts.map((probe) => probe.policy).join(' / ');
-      body['提示'] = '多个策略组的出口同时变化，请只切换一个策略组后重试。';
-    } else if (showExit && !exit) {
-      body['提示'] = selected.mode === '未测得出口'
-        ? '未测得策略组出口，请检查组名和节点连通性。'
-        : '未匹配到出口。首次查看会记录当前出口；请切到目标节点后再打开 IP 信息。';
-    }
+    else if (showExit && !measured.length) body['提示'] = '未测得策略组出口，请检查组名和节点连通性。';
   }
   if (!Object.keys(body).length) body['提示'] = '未取得所选展示项。';
   if (/^(true|开启|1)$/i.test(env.DEBUG ?? '')) {
