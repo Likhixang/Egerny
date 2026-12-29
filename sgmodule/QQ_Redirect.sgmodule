@@ -1,0 +1,12 @@
+#!name=QQ 链接解锁
+#!desc=将 QQ 外链中转页重定向到原始 HTTP(S) 链接。需要启用 HTTPS 解密；仅用于你信任的链接。
+#!author=Li Khixang
+#!homepage=https://github.com/Likhixang/Egerny
+
+[URL Rewrite]
+# 只处理 QQ 的网页中转域名。保留目标查询参数，在已知 QQ 外层参数处截断。
+(?i)^https:\/\/c\.pc\.qq\.com\/(?:middlem|middlect|index)\.html\?(?:[^&#\s]+&)*?pfurl=(https?:\/\/(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*(?:[\/?#][^\x00-\x20\x7f\\]*?)?)(?:&(?:pfuin|gjsublevel|iscontinue)=[^#\s]*)?$ $1 302
+(?i)^https:\/\/c\.pc\.qq\.com\/ios\.html\?(?:[^&#\s]+&)*?url=(https?:\/\/(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*(?:[\/?#][^\x00-\x20\x7f\\]*?)?)(?:&level=[^#\s]*)?$ $1 302
+
+[MITM]
+hostname = %APPEND% c.pc.qq.com
