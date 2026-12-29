@@ -1,0 +1,19 @@
+name: "IP 信息面板 · IPinfo Lite"
+description: |-
+  使用 IPinfo Lite 查询节点 IP 的国家/地区、大洲和 ASN 信息。
+  请在模块设置中填写你自己的 IPinfo Token，并将 Egern 的「IP 信息 URL」设为：
+  http://api.ipinfo.io/lite/${ip}?egern=ip-panel
+  数据来源：https://ipinfo.io/lite
+icon: "globe"
+
+env_schema:
+  IPINFO_TOKEN:
+    name: "IPinfo Token"
+    description: "请填写你自己的 IPinfo Token。"
+
+scriptings:
+  - http_request:
+      name: "IPPanel"
+      match: '^http://api\.ipinfo\.io/lite/[^/?#]+\?egern=ip-panel$'
+      script_url: https://raw.githubusercontent.com/Likhixang/Egerny/main/js/IPPanel.js
+      timeout: 10
