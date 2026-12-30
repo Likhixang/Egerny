@@ -1,6 +1,6 @@
 # DNSForge 签到（ForgeCheck）
 
-这是 Egern 原生 YAML 模块，使用 Egern 的定时任务、通用脚本和模块环境变量。
+提供 Egern 原生 YAML 与 Surge `.sgmodule` 两种版本，均支持定时签到和手动签到。
 
 ## 安装
 
@@ -11,7 +11,7 @@ https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/ForgeCheck.yaml
 ```
 
 启用模块后，在本机的模块设置中填写凭据。不需要开启 MITM，也不需要安装证书。
-之前使用 `.sgmodule` 的用户请停用旧模块，添加新地址并重新填写参数。
+Surge 用户请用 <https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/ForgeCheck.sgmodule>，不要和 Egern 版同时对同一个账号定时签到。
 
 ## 参数
 
@@ -25,7 +25,7 @@ https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/ForgeCheck.yaml
 提供有效刷新令牌，或同时提供用户名与密码，二者至少满足一项。
 推荐同时配置用户名与密码，便于刷新令牌失效时重新登录。
 
-`CRON` 在模块参数中配置；`REFRESH_TOKEN`、`USERNAME` 和 `PASSWORD` 在环境变量设置中填写原值，不用做 URL 编码。
+`CRON` 在模块参数中配置；`REFRESH_TOKEN`、`USERNAME` 和 `PASSWORD` 在 Egern 环境变量设置中填原值。Surge 版通过模块参数填写，凭据含 `&`、`%`、逗号或引号时，先在本机用 `encodeURIComponent` 编码。
 
 凭据只在本机填写，不应提交到仓库或分享已填入凭据的模块配置。
 脚本不把凭据、请求正文或完整服务器错误响应写入日志。
@@ -48,7 +48,7 @@ https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/ForgeCheck.yaml
 
 ## 本地存储与原脚本
 
-脚本使用 Egern 原生 `ctx.storage`：
+Egern 使用 `ctx.storage`，Surge 使用 `$persistentStore`。两版使用相同的键名：
 
 - `dnsforge.refresh_token`：最新刷新令牌。
 - `dnsforge.checkin.done_date`：当天已处理标记。
@@ -58,7 +58,7 @@ https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/ForgeCheck.yaml
 
 不再使用原脚本会锁住全天的 `dnsforge.checkin.claim_date`。
 虽然刷新令牌和完成标记沿用原来的键名，但不能假定 Egern 原生 `ctx.storage`
-与兼容运行时 `$persistentStore` 共享存储；初次安装仍请填写凭据。
+与 Surge 的 `$persistentStore` 共享存储；初次安装仍请填写凭据。
 脚本目前按单账号设计。更换账号时，需要在本机重置旧账号的令牌及当天完成标记。
 
 ## 排错与验证边界
@@ -67,7 +67,7 @@ https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/ForgeCheck.yaml
 - 登录需要验证码时，本脚本不能代替验证码验证；可先正常登录取得有效刷新令牌。
 - HTTP 错误只显示状态码与接口路径；详细原因请在 DNSForge 网站核对。
 - 看不到通知时，检查系统的 Egern 通知权限及脚本日志。
-- 源码已做静态语法和模块引用检查；没有在 Egern 真机完成导入、签到或通知验证。
+- 源码已做静态语法和模块引用检查；未在 Egern 或 Surge 真机验证导入、签到或通知。
 
 脚本只请求原脚本中的 `https://adguardhome.lv10.ren/api/v1` 接口，
 不抓取 Cookie、不修改代理策略，也不请求第三方签到服务。

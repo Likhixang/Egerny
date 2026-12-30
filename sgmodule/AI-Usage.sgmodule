@@ -1,0 +1,12 @@
+#!name=AI Usage 聚合监控
+#!desc=Surge 信息面板：展示平台配额、余额和账号状态。缺失数据不补成 100%。
+#!icon=https://raw.githubusercontent.com/Likhixang/Egerny/main/icons/AI-Usage.png
+#!homepage=https://github.com/Likhixang/Egerny/blob/main/markdown/AI-Usage.md
+#!arguments=PROVIDER:CLIProxyAPI,SERVER_URL:,AUTH_MODE:Auto,API_KEY:,EMAIL:,PASSWORD:,USER_ID:,MASK_ACCOUNT:false,FILTER:
+#!arguments-desc=PROVIDER：服务平台（CLIProxyAPI / Codex2API / AxonHub / Sub2API / New API / DeepSeek / Agy Tools）。\nSERVER_URL：设备可访问的 HTTP(S) 服务地址；仅 DeepSeek 可留空。\nAUTH_MODE：凭据类型（Auto / Admin / API Key / User）。\nAPI_KEY：平台要求的密钥或访问令牌。\nEMAIL：AxonHub / Sub2API 登录邮箱。\nPASSWORD：AxonHub / Sub2API 登录密码；Agy Tools 填管理密码。\nUSER_ID：旧版 New API 可能需要的数字用户 ID。\nMASK_ACCOUNT：是否给账号名和邮箱打码。\nFILTER：按账号、邮箱、平台、模型或序号筛选。\n含 &、%、逗号或引号的参数值请在本机先用 encodeURIComponent 编码。
+
+[Panel]
+AI-Usage = title="AI Usage 聚合监控", content="等待刷新…", style=info, script-name=AI-Usage, update-interval=300
+
+[Script]
+AI-Usage = type=generic, script-path=https://raw.githubusercontent.com/Likhixang/Egerny/main/js/AI-Usage-surge.js, timeout=20, script-update-interval=300, argument="PROVIDER={{{PROVIDER}}}&SERVER_URL={{{SERVER_URL}}}&AUTH_MODE={{{AUTH_MODE}}}&API_KEY={{{API_KEY}}}&EMAIL={{{EMAIL}}}&PASSWORD={{{PASSWORD}}}&USER_ID={{{USER_ID}}}&MASK_ACCOUNT={{{MASK_ACCOUNT}}}&FILTER={{{FILTER}}}"

@@ -1,8 +1,12 @@
 # AI Usage 小组件
 
-模块：<https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/AI-Usage.yaml>
+Egern 小组件：<https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/AI-Usage.yaml>
+
+Surge 信息面板：<https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/AI-Usage.sgmodule>
 
 在 Egern「工具 → 模块」添加模块 URL，进入模块的 Env 设置服务平台、地址与对应凭据，再到小组件画廊选择 `AI-Usage`。已有安装需更新模块和脚本；新参数会出现在模块设置中。平台选项统一品牌大小写，旧版小写值继续兼容。
+
+在 Surge 模块管理中添加 `.sgmodule` 地址，填写模块参数，再在策略选择页（iOS）或菜单栏的 Panels（Mac）查看面板。Surge 版为多行文本，沿用同一套平台和指标口径，不使用 Egern 小组件尺寸或进度条。参数值含 `&`、`%`、逗号或引号时，先在本机用 `encodeURIComponent` 编码。
 
 ## 凭据与指标
 

@@ -132,23 +132,25 @@ function failed(id, e) { return { id, name: SOURCE_NAMES[id], ok: false, score: 
 
 function parseArg(raw) {
   let markIP = false;
+  let policy;
   const settings = {};
   for (const token of String(raw == null ? "" : raw).split(/[;,|]/).map(t => t.trim()).filter(Boolean)) {
     const match = token.match(/^([^=]+)=(.*)$/);
     const key = match ? match[1].trim().toLowerCase() : "";
     const value = match ? match[2].trim() : token;
     if (key === "markip" || !key && /^(true|false)$/i.test(value)) markIP = value.toLowerCase() === "true";
+    else if (key === "proxy" && value) policy = value;
     else if (["show_ipbot", "show_ipok"].includes(key)) settings[key.toUpperCase()] = value;
   }
-  return { markIP, source: selectSources(settings) };
+  return { markIP, policy, source: selectSources(settings) };
 }
-function request(url, timeout, headers) {
+function request(url, timeout, headers, policy) {
   return new Promise((resolve, reject) => {
     // Callback host timeout is seconds; watchdog also covers hosts that ignore it.
     let timer;
     if (typeof setTimeout === "function") timer = setTimeout(() => reject(new Error("请求超时")), timeout);
-    $httpClient.get({ url, headers, timeout: timeout / 1000 }, (err, resp, body) => {
-      if (timer !== undefined) clearTimeout(timer);
+    $httpClient.get({ url, headers, ...(policy ? { policy } : {}), timeout: timeout / 1000 }, (err, resp, body) => {
+      if (timer !== undefined && typeof clearTimeout === "function") clearTimeout(timer);
       if (err) return reject(new Error("网络请求失败"));
       const status = resp && (resp.status || resp.statusCode);
       if (Number(status) !== 200) return reject(new Error("HTTP " + (status || "未知")));
@@ -159,7 +161,8 @@ function request(url, timeout, headers) {
 async function main() {
   try {
     const args = parseArg(typeof $argument === "undefined" ? "" : $argument);
-    const d = await collect(request, args.source, args.markIP);
+    const get = (url, timeout, headers) => request(url, timeout, headers, args.policy);
+    const d = await collect(get, args.source, args.markIP);
     const lines = ["出口：" + d.displayIP + " · " + d.location, "网络：" + d.network];
     for (const s of d.sources) {
       lines.push(s.name + "：" + (!s.ok ? "不可用（" + s.error + "）" : (s.score === null ? "无评分" : s.score + "分") + " · " + s.rows.slice(0, 4).map(r => r.label + " " + r.value).join(" · ")));

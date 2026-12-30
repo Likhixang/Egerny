@@ -210,7 +210,9 @@ SerpAPI 把这一层包掉了：给它图，它返回结构化 JSON。
 
 ## 安装
 
-1. 在 Egern 的模块管理中添加上面的 YAML 地址。之前使用 `.sgmodule` 的用户请先停用旧模块，再添加新地址并重新填写参数。
+Surge 模块：<https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/AppleIntelligence-Qwen.sgmodule>。参数在 Surge 模块设置中填写；JSON、提示词或含保留字符的值先在本机用 `encodeURIComponent` 编码。
+
+1. Egern 用户添加上面的 YAML 地址；Surge 用户添加下方的 `.sgmodule` 地址。两个版本不要同时启用。
 2. 填 **接口地址**、**密钥**、**模型**（Siri / 写作工具用）。接口地址写到 `/v1` 就行，再按上游选 **接口协议**（`chat` / `responses`）。
 3. 到 [serpapi.com](https://serpapi.com) 注册，把 key 填进 **SerpAPI 密钥**（识图用，免费 250 次/月）。
 4. 确认模块已启用，MITM 里包含 `prod-yabuli.qianwen.com` 和 `qianfan.baidubce.com`（模块会自动合并）。
