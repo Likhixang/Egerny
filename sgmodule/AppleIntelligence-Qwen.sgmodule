@@ -1,0 +1,12 @@
+#!name=Apple 智能换模型（问千问 / 识图）
+#!desc=国行 Apple 智能改接自定义 provider；百度识图换 Google Lens；画图仍走千问。
+#!author=Li Khixang
+#!homepage=https://github.com/Likhixang
+#!arguments=MODEL:,PROVIDER_URL:,API_KEY:,PROTOCOL:chat,EFFORT:default,EXTRA_BODY:,WEB_SEARCH:provider,SEARCH_KEY:,SEARCH_JUDGE:true,SEARCH_JUDGE_MODEL:,SEARCH_DEBUG:false,SYSTEM_PROMPT:,VISION_MODEL:,VISION_PROMPT:,WRITING_MODEL:,WRITING_PROMPT:,SERPAPI_KEY:,HL:zh-cn,COUNTRY:us,LENS_TYPE:all,CHAT_TIMEOUT:45,TIMEOUT:120,REPORT_MODEL:qwenapp-apple-tqa,CONTINUE_URL:,NOTIFY_ON_ERROR:true
+#!arguments-desc=填 MODEL 和 PROVIDER_URL 启用模型替换；填 SERPAPI_KEY 启用 Google Lens。JSON、提示词及含保留字符的值请先用 encodeURIComponent 编码。说明：https://github.com/Likhixang/Egerny/blob/main/markdown/AppleIntelligence-Qwen.md
+
+[Script]
+Apple-Intelligence = type=http-request, pattern=^https://(?:prod-yabuli\.qianwen\.com/v1/sessions(?:/sess_[^/?#]+)?/responses|qianfan\.baidubce\.com/v1/images/search)(?:[?#]|$), script-path=https://raw.githubusercontent.com/Likhixang/Egerny/main/js/AppleIntelligence-Qwen.js, requires-body=true, max-size=4194304, timeout=300, argument="MODEL={{{MODEL}}}&PROVIDER_URL={{{PROVIDER_URL}}}&API_KEY={{{API_KEY}}}&PROTOCOL={{{PROTOCOL}}}&EFFORT={{{EFFORT}}}&EXTRA_BODY={{{EXTRA_BODY}}}&WEB_SEARCH={{{WEB_SEARCH}}}&SEARCH_KEY={{{SEARCH_KEY}}}&SEARCH_JUDGE={{{SEARCH_JUDGE}}}&SEARCH_JUDGE_MODEL={{{SEARCH_JUDGE_MODEL}}}&SEARCH_DEBUG={{{SEARCH_DEBUG}}}&SYSTEM_PROMPT={{{SYSTEM_PROMPT}}}&VISION_MODEL={{{VISION_MODEL}}}&VISION_PROMPT={{{VISION_PROMPT}}}&WRITING_MODEL={{{WRITING_MODEL}}}&WRITING_PROMPT={{{WRITING_PROMPT}}}&SERPAPI_KEY={{{SERPAPI_KEY}}}&HL={{{HL}}}&COUNTRY={{{COUNTRY}}}&LENS_TYPE={{{LENS_TYPE}}}&CHAT_TIMEOUT={{{CHAT_TIMEOUT}}}&TIMEOUT={{{TIMEOUT}}}&REPORT_MODEL={{{REPORT_MODEL}}}&CONTINUE_URL={{{CONTINUE_URL}}}&NOTIFY_ON_ERROR={{{NOTIFY_ON_ERROR}}}"
+
+[MITM]
+hostname = %APPEND% prod-yabuli.qianwen.com, qianfan.baidubce.com

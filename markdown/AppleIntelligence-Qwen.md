@@ -10,7 +10,7 @@
 模块地址：
 
 ```
-https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/AppleIntelligence-Qwen.yaml
+https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/AppleIntelligence-Qwen.sgmodule
 ```
 
 ---
@@ -32,11 +32,11 @@ https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/AppleIntelligen
 | 服务端工具 | `image_generator` / `file_generator` / `browser` |
 | 识图 | `POST https://qianfan.baidubce.com/v1/images/search`，`image=<urlencoded base64>` |
 
-所以可以在 Egern 的 `http_request` 脚本里直接吞掉请求，按原协议回包。
+所以可以用 `.sgmodule` 的 `http-request` 脚本直接接管请求，按原协议回包。
 
 两个容易踩的点：
 
-1. **`input` 里只有当前这一句**，多轮历史存在服务端 session。本模块自己用 `ctx.storage` 按 `sess_xxx` 存历史（写作工具除外）。
+1. **`input` 里只有当前这一句**，多轮历史存在服务端 session。本模块自己用 `$persistentStore` 按 `sess_xxx` 存历史（写作工具除外）。
 2. **正文是双重 JSON 编码**。`text.value.delta` 的 `delta` 是字符串片段，拼起来之后本身还要再 `JSON.parse` 一次，内层才是：
 
 ```json
@@ -210,14 +210,16 @@ SerpAPI 把这一层包掉了：给它图，它返回结构化 JSON。
 
 ## 安装
 
-1. Egern → 配置 → 模块 → 添加模块，填上面的地址。
-2. 填 **接口地址**、**密钥**、**模型**（Siri / 写作工具用）。接口地址写到 `/v1` 就行，再按上游选 **接口协议**（`chat` / `responses`）。
-3. 到 [serpapi.com](https://serpapi.com) 注册，把 key 填进 **SerpAPI 密钥**（识图用，免费 250 次/月）。
+1. 在 Egern 的「工具 → 模块」或 Surge 的模块管理中，添加上面的 `.sgmodule` 地址。旧 YAML 用户请先停用旧模块，添加后重新填写参数。
+2. 在模块参数中填 **`PROVIDER_URL`**、**`API_KEY`**、**`MODEL`**（Siri / 写作工具用）。接口地址写到 `/v1` 就行，再按上游填 **`PROTOCOL`**（`chat` / `responses`）。
+3. 用 Google Lens 识图时，在 [serpapi.com](https://serpapi.com) 注册，把 key 填进 **`SERPAPI_KEY`**。
 4. 确认模块已启用，MITM 里包含 `prod-yabuli.qianwen.com` 和 `qianfan.baidubce.com`（模块会自动合并）。
-5. 手机上装好 Egern 的 CA 证书，并在「设置 → 通用 → 关于本机 → 证书信任设置」打开完全信任。
+5. 手机上安装当前代理客户端的 CA 证书，并在「设置 → 通用 → 关于本机 → 证书信任设置」打开完全信任。
 6. 重开 Siri，选千问问一句；再打开视觉搜索试一张图。
 
-两项能力互相独立：不填 SerpAPI key，识图继续走百度；不填 provider，Siri 继续走千问。
+两项能力互相独立：不填 `SERPAPI_KEY`，识图继续走百度；不填 `MODEL`，Siri 继续走千问。
+
+模块参数是文本字段。`EXTRA_BODY`、自定义提示词，以及含有 `&`、`%`、`,`、双引号、换行等字符的参数值，先在本机用 `encodeURIComponent` 编码，再把结果填入。普通模型名和不含这些字符的接口地址可以直接填。密钥只在本机模块参数中填写。
 
 ---
 
@@ -408,13 +410,7 @@ Siri 只有听到唤醒词才会把请求发给千问，这些词本身不该出
 
 ### 为什么模型不是下拉
 
-Egern 的 `env_schema.options` 只接受静态数组（官方文档：`options` 为可选值列表，`["true","false"]` 生成开关，其余生成 Picker，未设置生成输入框），没有从 URL 动态拉取的字段，Picker 也没有手输入口。所以「填完接口地址和密钥 → 自动列出 `/v1/models`」在模块设置页做不到，硬塞一个模型名清单反而是假下拉。
-
-三种替代，按真实程度排序：
-
-1. **手填 + 自查**（当前实现）：`curl -H "Authorization: Bearer $KEY" $BASE/v1/models` 拿到名字再填。
-2. **脚本内 `auto`**：请求前先 GET `/v1/models` 再挑一个，能真跑，但仍不是下拉，且多一次请求。
-3. **自建 Worker 生成模块**：模块 URL 指向自托管服务，服务用你的 key 拉 `/v1/models` 后现场吐出把模型名写进 `options` 的 YAML；Egern 按 `update_interval` 刷新，这才是随 provider 变化的真 Picker。代价是要托管服务，且 URL 里不能放明文 key。
+`.sgmodule` 的 `#!arguments` 是文本参数，不会自动从 provider 拉取模型列表。可用 `curl -H "Authorization: Bearer $KEY" "$BASE/v1/models"` 查询，再把模型名填入 `MODEL`。
 
 ---
 
@@ -425,14 +421,14 @@ Egern 的 `env_schema.options` 只接受静态数组（官方文档：`options` 
 - **写作工具只认 `compose_` 前缀的配置组**。抓到的是 `compose_selectedAndAllText`；如果后续系统换了 group id，请求会掉回 Siri 对话逻辑。
 - **写作工具是单轮的**。不读会话历史，连续点建议时若只发增量、不带原文，效果会退化。
 - **视觉图片只用于当轮**。会话历史里只存 `[图片]` 占位，后续追问看不到那张图。
-- **模型只能手填**。Egern 的 `env_schema` 不支持动态选项，设置页无法列出 provider 的模型清单，见上文「为什么模型不是下拉」。
+- **模型只能手填**。模块参数页不会自动列出 provider 的模型清单。
 - **思考强度只发标准字段**。统一按 `reasoning_effort` 发送；上游不认时脚本会去掉字段重试并通知，但这也意味着该 provider 上档位不会生效，需要私有参数就写进 `EXTRA_BODY`。
 - **来源卡片取决于搜索来源**。`provider` 模式要模型支持 `web_search`（同网关里 `gpt-6.1-sol` 可以、`gemini-3.8-flash` 不行）；`qwen` 模式不挑模型，但每题多一次千问调用，且依赖 Siri 的 JWT。
 - **回答超时会直接报错**。`CHAT_TIMEOUT` 默认 45 秒，超时就回「上游超过 N 秒没有响应」，而不是让 Siri 一直等到弹「请重试」。上游偶发挂死（AxonHub 里表现为 `processing` 卡住）时这条会先触发。
 - **识图没有 AI 摘要**。百度原包里的 `mllm_abstract` 是一段商品总结，Google 不给等价物，脚本只填识别词，摘要留空。
 - **识图结果质量取决于 Google**。中文商品图的匹配度通常不如百度，尤其是国内电商和小众商品。
 - **识图没有缓存**：同一张图搜两次会计两次 SerpAPI 额度。
-- **整段返回，不是逐字流式**。Egern 脚本返回的是完整 body，第一个字的延迟等于整段生成时间。
+- **整段返回，不是逐字流式**。脚本返回的是完整 body，第一个字的延迟等于整段生成时间。
 - 需要 iOS 27.3 及以上、国行设备，且已开通 Apple 智能测试资格。
 
 ---
