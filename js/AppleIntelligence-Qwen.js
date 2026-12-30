@@ -1,4 +1,4 @@
-/* Apple 智能换模型（问千问） — Surge / Egern .sgmodule 脚本
+/* Apple 智能换模型（问千问） — Egern 模块脚本
  *
  * 国行 Apple 智能在用户选择「问千问」后，Siri 以明文 HTTPS 直接调用：
  *   POST https://prod-yabuli.qianwen.com/v1/sessions/responses
@@ -11,7 +11,8 @@
  * 协议细节与抓包依据见 ../markdown/AppleIntelligence-Qwen.md
  */
 
-const QWEN_REQUEST_RE = /^https:\/\/prod-yabuli\.qianwen\.com\/v1\/sessions(?:\/(sess_[^/?#]+))?\/responses(?:[?#]|$)/;
+const TARGET_HOST = "prod-yabuli.qianwen.com";
+const PATH_RE = /^\/v1\/sessions(\/sess_[^/?#]+)?\/responses$/;
 const STORE_PREFIX = "AIQ:hist:";
 const MAX_TURNS = 20;
 
@@ -191,9 +192,16 @@ function readConfig(env) {
 /* ------------------------------------------------------------ 请求解析 */
 
 function parseRequestPath(url) {
-  const m = QWEN_REQUEST_RE.exec(url);
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch (_) {
+    return null;
+  }
+  if (parsed.hostname !== TARGET_HOST) return null;
+  const m = PATH_RE.exec(parsed.pathname);
   if (!m) return null;
-  return { sessionId: m[1] || null, isNew: !m[1] };
+  return { sessionId: m[1] ? m[1].slice(1) : null, isNew: !m[1] };
 }
 
 /**
@@ -466,7 +474,7 @@ const NO_EFFORT_TTL_MS = 60 * 60 * 1000;
 // OpenAI 兼容的联网搜索写法；上游不认时会被降级移除
 const SEARCH_PARAM = { tools: [{ type: "web_search" }] };
 
-/** 兼容直接抛出 HTTP 错误的客户端。 */
+/** Egern 的 http 客户端在非 2xx 时可能直接抛错，状态码只能从消息里抠 */
 function statusFromError(error) {
   const direct = Number(error && error.status);
   if (Number.isFinite(direct) && direct >= 400) return direct;
@@ -969,9 +977,14 @@ function searchInstruction(question) {
 
 function headerValue(headers, name) {
   if (!headers) return "";
-  const key = Object.keys(headers).find((field) => field.toLowerCase() === name.toLowerCase());
-  const value = headers[key];
-  return str(Array.isArray(value) ? value[0] : value);
+  try {
+    if (typeof headers.get === "function") return str(headers.get(name));
+    const direct = headers[name] || headers[name.toLowerCase()] || headers[name.toUpperCase()];
+    if (Array.isArray(direct)) return str(direct[0]);
+    return str(direct);
+  } catch (_) {
+    return "";
+  }
 }
 
 /** 千问侧是 SSE：取 text.value.done 的完整内层 JSON，同时收集 annotations */
@@ -1415,7 +1428,8 @@ async function handleCompose(ctx, cfg, body, sessionId, isNew) {
  * 没配 SERPAPI_KEY、或任何一步失败，都原样放行给百度。
  */
 
-const BAIDU_REQUEST_RE = /^https:\/\/qianfan\.baidubce\.com\/v1\/images\/search(?:[?#]|$)/;
+const BAIDU_HOST = "qianfan.baidubce.com";
+const BAIDU_PATH = "/v1/images/search";
 const SERP_BASE = "https://serpapi.com";
 const MAX_UPLOAD_BYTES = 500 * 1024; // SerpAPI /image 上限 500KB
 const MAX_RES_ITEMS = 60;
@@ -1483,6 +1497,15 @@ function detectImage(bytes) {
     return { ext: "webp", mime: "image/webp" };
   }
   return { ext: "jpg", mime: "image/jpeg" };
+}
+
+function isBaiduImageRequest(url) {
+  try {
+    const u = new URL(url);
+    return u.hostname === BAIDU_HOST && u.pathname === BAIDU_PATH;
+  } catch (_) {
+    return false;
+  }
 }
 
 /** 百度送的是 application/x-www-form-urlencoded，只有一个 image 字段 */
@@ -1693,12 +1716,12 @@ async function handleBaiduImage(ctx) {
   });
 }
 
-async function handleRequest(ctx) {
+export default async function (ctx) {
   // 自己发起的检索请求可能再次被本脚本匹配到，带标记的直接透传，避免递归
   if (headerValue(ctx.request.headers, SEARCH_HEADER)) return undefined;
 
   // 视觉搜索（百度识图）与 Siri 对话是两条完全不同的链路，先按域名分流
-  if (BAIDU_REQUEST_RE.test(ctx.request.url)) return handleBaiduImage(ctx);
+  if (isBaiduImageRequest(ctx.request.url)) return handleBaiduImage(ctx);
 
   const parsed = parseRequestPath(ctx.request.url);
   if (!parsed) return undefined; // 非目标路径，透传
@@ -1851,52 +1874,3 @@ async function handleRequest(ctx) {
     answer,
   );
 }
-
-/* .sgmodule 兼容脚本接口 */
-
-function readArguments(raw) {
-  const env = Object.create(null);
-  for (const item of raw.split("&")) {
-    const separator = item.indexOf("=");
-    if (separator > 0) env[item.slice(0, separator)] = decodeURIComponent(item.slice(separator + 1));
-  }
-  return env;
-}
-
-function request(method, url, { headers, body, timeout }) {
-  return new Promise((resolve, reject) => {
-    const options = { url, timeout: Math.ceil(timeout / 1000) };
-    if (headers) options.headers = headers;
-    if (body !== undefined) {
-      options.body = typeof body === "string" || body instanceof Uint8Array ? body : JSON.stringify(body);
-    }
-    $httpClient[method](options, (error, response, text) => {
-      if (error) reject(new Error(String(error)));
-      else resolve({ status: Number(response.status || response.statusCode), text: () => text || "" });
-    });
-  });
-}
-
-async function runModule() {
-  const { url, headers, body } = $request;
-  const ctx = {
-    env: readArguments(typeof $argument === "string" ? $argument : ""),
-    request: { url, headers, text: () => body || "" },
-    http: {
-      get: (url, options) => request("get", url, options),
-      post: (url, options) => request("post", url, options),
-    },
-    storage: {
-      getJSON: (key) => JSON.parse($persistentStore.read(encodeURIComponent(key)) || "null"),
-      setJSON: (key, value) => $persistentStore.write(JSON.stringify(value), encodeURIComponent(key)),
-    },
-    notify: ({ title, body }) => $notification.post(title, "", body),
-    respond: (response) => ({ response }),
-  };
-  return (await handleRequest(ctx)) || {};
-}
-
-runModule().then($done, () => {
-  console.log("Apple 智能模块脚本未完成，已放行原请求；如刚修改模块参数，请检查百分号编码。");
-  $done({});
-});

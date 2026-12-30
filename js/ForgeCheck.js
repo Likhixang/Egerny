@@ -1,10 +1,5 @@
-/*
- * DNSForge check-in for Egern's Surge-compatible .sgmodule loader.
- * Configure credentials locally in the module arguments, never in this file.
- * Reserved characters in argument values must be encodeURIComponent-encoded.
- * Uses $httpClient / $persistentStore / $notification / $done, not ES modules.
- */
-(async function () {
+/* DNSForge 签到 — Egern 原生脚本。凭据从本机模块设置读取。 */
+export default async function (ctx) {
   const BASE = "https://adguardhome.lv10.ren/api/v1";
   const DONE_KEY = "dnsforge.checkin.done_date";
   const CLAIM_KEY = "dnsforge.checkin.claim_until";
@@ -19,30 +14,19 @@
 
   function notify(title, body) {
     console.log(`${title}: ${body}`);
-    $notification.post(title, "", body);
-    return { title, content: body };
+    ctx.notify({ title, body });
+    if (!manual) return;
+    return {
+      type: "widget",
+      children: [{ type: "text", text: title }, { type: "text", text: body }],
+    };
   }
+
+  const args = ctx.env;
+  const manual = args.MODE === "manual";
 
   function store(key, value) {
-    if ($persistentStore.write(String(value), key) === false) {
-      throw new Error(`无法写入本地脚本存储：${key}`);
-    }
-  }
-
-  function readArguments() {
-    const raw = typeof $argument === "undefined" ? "" : String($argument);
-    const values = {};
-    for (const item of raw.split("&")) {
-      const separator = item.indexOf("=");
-      if (separator < 0) continue;
-      const key = item.slice(0, separator);
-      try {
-        values[key] = decodeURIComponent(item.slice(separator + 1));
-      } catch (_) {
-        throw new Error(`模块参数 ${key} 的百分号编码无效，请使用 encodeURIComponent 编码`);
-      }
-    }
-    return values;
+    ctx.storage.set(key, String(value));
   }
 
   function parseCronField(field, min, max) {
@@ -75,7 +59,7 @@
 
   function dailyTarget(cron, now, dayKey) {
     const prefix = `${dayKey}|${cron}|`;
-    const saved = $persistentStore.read(PLAN_KEY);
+    const saved = ctx.storage.get(PLAN_KEY);
     if (saved && saved.startsWith(prefix)) return Number(saved.slice(prefix.length));
     const fields = cron.trim().split(/\s+/);
     if (fields.length !== 5 && fields.length !== 6) {
@@ -117,71 +101,67 @@
     return target;
   }
 
-  function request(method, path, body, headers = {}) {
-    return new Promise((resolve, reject) => {
-      const options = {
-        url: `${BASE}${path}`,
-        headers: { Accept: "application/json", ...headers },
-        timeout: REQUEST_TIMEOUT / 1000,
-      };
-      if (body !== undefined) {
-        options.headers["Content-Type"] = "application/json";
-        options.body = JSON.stringify(body);
-      }
-      $httpClient[method](options, (error, response, text) => {
-        if (error) {
-          // Do not log callback payloads: they may contain credentials/tokens.
-          reject(new Error(`网络请求失败：${method.toUpperCase()} ${path}`));
-          return;
-        }
-        const status = Number(response && response.status);
-        let data;
-        try {
-          data = text ? JSON.parse(text) : {};
-        } catch (_) {
-          data = null;
-        }
-        if (!Number.isFinite(status) || status < 200 || status >= 300) {
-          const failure = new Error(`HTTP ${status || "未知"}：${path}`);
-          failure.status = status;
-          reject(failure);
-          return;
-        }
-        if (!data || typeof data !== "object" || Array.isArray(data)) {
-          reject(new Error(`接口未返回有效 JSON 对象：${path}`));
-          return;
-        }
-        resolve(data);
-      });
-    });
+  async function request(method, path, body, headers = {}) {
+    const options = {
+      headers: { Accept: "application/json", ...headers },
+      timeout: REQUEST_TIMEOUT,
+    };
+    if (body !== undefined) {
+      options.headers["Content-Type"] = "application/json";
+      options.body = body;
+    }
+    let response;
+    let status;
+    try {
+      response = await ctx.http[method](BASE + path, options);
+      status = response.status;
+    } catch (error) {
+      const match = /(?:status|HTTP)[^\d]{0,4}(\d{3})\b/i.exec(String(error && error.message || error));
+      status = Number(error && error.status) || Number(match && match[1]);
+      if (!status) throw new Error(`网络请求失败：${method.toUpperCase()} ${path}`);
+    }
+    if (!Number.isFinite(status) || status < 200 || status >= 300) {
+      const failure = new Error(`HTTP ${status || "未知"}：${path}`);
+      failure.status = status;
+      throw failure;
+    }
+    let data;
+    try {
+      const text = await response.text();
+      data = text ? JSON.parse(text) : {};
+    } catch (_) {
+      throw new Error("接口未返回有效 JSON 对象");
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw new Error("接口未返回有效 JSON 对象");
+    }
+    return data;
   }
 
   try {
-    const args = readArguments();
-    const manual = args.MODE === "manual";
     const now = new Date();
     const dayKey = [
       now.getFullYear(),
       String(now.getMonth() + 1).padStart(2, "0"),
       String(now.getDate()).padStart(2, "0"),
     ].join("-");
-    if (!manual && $persistentStore.read(DONE_KEY) === dayKey) return;
-    const cron = (args.CRON || DEFAULT_CRON).trim();
+    if (!manual && ctx.storage.get(DONE_KEY) === dayKey) return;
+    const cron = (ctx.cron || DEFAULT_CRON).trim();
     const defaultSchedule = !manual && cron === DEFAULT_CRON;
     if (!manual) {
-      if (defaultSchedule && Number($persistentStore.read(RETRY_KEY) || 0) > Date.now()) return;
+      if (defaultSchedule && Number(ctx.storage.get(RETRY_KEY) || 0) > Date.now()) return;
       const target = dailyTarget(cron, now, dayKey);
       const current = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
       if (target === null) return;
       if (current < target) {
         if (!defaultSchedule || Math.floor(current / 60) !== Math.floor(target / 60)) return;
         await new Promise(resolve => setTimeout(resolve, (target - current) * 1000 - now.getMilliseconds()));
-        if ($persistentStore.read(DONE_KEY) === dayKey) return;
+        if (ctx.storage.get(DONE_KEY) === dayKey) return;
       }
     }
 
     // Best-effort overlap guard, not an atomic lock. An interrupted run expires.
-    if (Number($persistentStore.read(CLAIM_KEY) || 0) > Date.now()) {
+    if (Number(ctx.storage.get(CLAIM_KEY) || 0) > Date.now()) {
       return manual ? notify("DNSForge 签到", "已有签到任务运行中，请稍后重试。") : undefined;
     }
     store(CLAIM_KEY, Date.now() + CLAIM_TTL);
@@ -206,7 +186,7 @@
 
     let tokens;
     let usedRefreshToken;
-    for (const candidate of new Set([$persistentStore.read(TOKEN_KEY), args.REFRESH_TOKEN])) {
+    for (const candidate of new Set([ctx.storage.get(TOKEN_KEY), args.REFRESH_TOKEN])) {
       if (!candidate) continue;
       try {
         tokens = await request("post", "/auth/refresh", {
@@ -253,10 +233,4 @@
     // Do not retain a date-long claim after a failed login or network request.
     if (claimed) store(CLAIM_KEY, "0");
   }
-})().then(
-  (result) => $done(result || {}),
-  () => {
-    console.log("DNSForge 签到未正常结束，请检查本地脚本存储和通知权限。");
-    $done();
-  },
-);
+}

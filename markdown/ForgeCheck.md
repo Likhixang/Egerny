@@ -1,18 +1,17 @@
 # DNSForge 签到（ForgeCheck）
 
-Egern 使用的 Surge 兼容模块，沿用本仓库 `.sgmodule` + 独立 JavaScript 的组织方式。
-这不是 Reka `.rkmod`，也不是粘贴到 Egern 原生脚本编辑器的 `export default` 脚本。
+这是 Egern 原生 YAML 模块，使用 Egern 的定时任务、通用脚本和模块环境变量。
 
 ## 安装
 
 在 Egern 的模块页面添加以下 URL：
 
 ```text
-https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/ForgeCheck.sgmodule
+https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/ForgeCheck.yaml
 ```
 
-启用模块后，在本机模块参数中填写凭据。不需要开启 MITM，也不需要安装证书。
-不要把模块全文粘贴到 JavaScript 编辑器。
+启用模块后，在本机的模块设置中填写凭据。不需要开启 MITM，也不需要安装证书。
+之前使用 `.sgmodule` 的用户请停用旧模块，添加新地址并重新填写参数。
 
 ## 参数
 
@@ -26,11 +25,7 @@ https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/ForgeCheck.sgmo
 提供有效刷新令牌，或同时提供用户名与密码，二者至少满足一项。
 推荐同时配置用户名与密码，便于刷新令牌失效时重新登录。
 
-`.sgmodule` 通过字符串参数传值：凭据含 `&`、`%`、逗号、引号、换行等保留字符时，
-必须先在本机使用 JavaScript 的 `encodeURIComponent(value)` 编码再填写；
-脚本会用 `decodeURIComponent` 还原。不要使用在线编码网站处理密码或令牌。
-编码后的值仍然是明文凭据，不是加密。
-普通字母数字可直接填写，`+` 不会被当作空格处理。
+`CRON` 在模块参数中配置；`REFRESH_TOKEN`、`USERNAME` 和 `PASSWORD` 在环境变量设置中填写原值，不用做 URL 编码。
 
 凭据只在本机填写，不应提交到仓库或分享已填入凭据的模块配置。
 脚本不把凭据、请求正文或完整服务器错误响应写入日志。
@@ -53,7 +48,7 @@ https://raw.githubusercontent.com/Likhixang/Egerny/main/sgmodule/ForgeCheck.sgmo
 
 ## 本地存储与原脚本
 
-脚本使用兼容运行时的 `$persistentStore`：
+脚本使用 Egern 原生 `ctx.storage`：
 
 - `dnsforge.refresh_token`：最新刷新令牌。
 - `dnsforge.checkin.done_date`：当天已处理标记。
