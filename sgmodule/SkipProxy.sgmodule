@@ -17,6 +17,7 @@ always-real-ip = %APPEND% easy-login.10099.com.cn,*-update.xoyocdn.com,id6.me,op
 # www.shanbay.com 扇贝单词消息中心
 # www.google.com 成都公积金
 # login-service.mobile-bank.psbc.com,mobile-bank.psbc.com 中国邮政储蓄银行
+# captive.apple.com 公共 Wi-Fi 连通性检测，帮助正常弹出登录验证页
 # e.crashlytics.com 北京一卡通
 # passenger.t3go.cn T3出行
 # easy-login.10099.com.cn 中国广电
