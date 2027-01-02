@@ -1,6 +1,6 @@
 name: "IP 质检"
 icon: https://raw.githubusercontent.com/Likhixang/Egerny/main/icons/IPCheck.png
-description: "使用 IPQry 查询出口 IP、归属和分来源风险分，不计算均分。"
+description: "使用 IPQry 查询出口 IP、归属和纯净度，与 NamePure 采用相同评分口径。"
 
 compat_arguments:
   Proxy: "DIRECT"
@@ -20,7 +20,7 @@ scriptings:
   - generic:
       name: IPCheck
       script_url: https://raw.githubusercontent.com/Likhixang/Egerny/main/js/IPCheck-widget.js
-      timeout: 20
+      timeout: 30
       update_interval: 300
       env:
         MarkIP: "false"

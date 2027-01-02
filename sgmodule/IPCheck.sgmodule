@@ -1,6 +1,6 @@
 #!name=IP 质检
 #!icon=https://raw.githubusercontent.com/Likhixang/Egerny/main/icons/IPCheck.png
-#!desc=使用 IPQry 查询出口 IP、归属和分来源风险分，不计算均分。
+#!desc=使用 IPQry 查询出口 IP、归属和纯净度，与 NamePure 采用相同评分口径。
 #!category=网络检测
 #!arguments=Proxy:DIRECT,MarkIP:false
 #!arguments-desc=Proxy：Surge 配置里已有的出口策略，默认 DIRECT。\nMarkIP：是否给显示的出口 IP 打码，默认 false。
@@ -9,4 +9,4 @@
 IPCheck = script-name=IPCheck, title=IP 质检, content=刷新中…, style=info, update-interval=300
 
 [Script]
-IPCheck = type=generic, timeout=20, script-update-interval=300, argument="Proxy={{{Proxy}}};MarkIP={{{MarkIP}}}", script-path=https://raw.githubusercontent.com/Likhixang/Egerny/main/js/IPCheck.js
+IPCheck = type=generic, timeout=30, script-update-interval=300, argument="Proxy={{{Proxy}}};MarkIP={{{MarkIP}}}", script-path=https://raw.githubusercontent.com/Likhixang/Egerny/main/js/IPCheck.js
